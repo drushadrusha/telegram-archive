@@ -1,0 +1,699 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"crypto/rsa"
+	"database/sql"
+	"errors"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/coder/websocket"
+	"github.com/gotd/td/bin"
+	"github.com/gotd/td/mt"
+	"github.com/gotd/td/mtproxy/obfuscated2"
+	"github.com/gotd/td/proto"
+	"github.com/gotd/td/proto/codec"
+	"github.com/gotd/td/tdsync"
+	"github.com/gotd/td/tg"
+	"github.com/gotd/td/tgerr"
+	"github.com/gotd/td/tgtest"
+	"github.com/gotd/td/transport"
+	"github.com/gotd/td/wsutil"
+)
+
+// wsSession binds an established MTProto auth key (shared across Web K's
+// client, download, and upload WebSocket connections) to one read-only
+// archive database handle and login grant.
+type wsSession struct {
+	access  grant
+	archive *sql.DB
+	rpc     *archiveRPC
+}
+
+func (s *wsSession) close() {
+	if s != nil && s.archive != nil {
+		_ = s.archive.Close()
+	}
+}
+
+type wsArchiveRPC struct {
+	gate     *gateway
+	dcPort   int
+	sessions sync.Map // map[[8]byte]*wsSession
+	layers   sync.Map // map[[8]byte]int
+}
+
+func (w *wsArchiveRPC) clientLayer(keyID [8]byte) int {
+	if v, ok := w.layers.Load(keyID); ok {
+		return v.(int)
+	}
+	return 0
+}
+
+// legacyDialogs encodes messages.dialogs#15ba6c40 / messages.dialogsSlice#71e094f3
+// for clients on TL layer 233 (Telegram Web K), before layer 237 added flags/topics.
+type legacyDialogs struct {
+	raw bin.Encoder
+}
+
+func (d legacyDialogs) Encode(b *bin.Buffer) error {
+	switch v := d.raw.(type) {
+	case *tg.MessagesDialogs:
+		b.PutID(0x15ba6c40)
+		b.PutVectorHeader(len(v.Dialogs))
+		for _, item := range v.Dialogs {
+			if err := item.Encode(b); err != nil {
+				return err
+			}
+		}
+		b.PutVectorHeader(len(v.Messages))
+		for _, item := range v.Messages {
+			if err := item.Encode(b); err != nil {
+				return err
+			}
+		}
+		b.PutVectorHeader(len(v.Chats))
+		for _, item := range v.Chats {
+			if err := item.Encode(b); err != nil {
+				return err
+			}
+		}
+		b.PutVectorHeader(len(v.Users))
+		for _, item := range v.Users {
+			if err := item.Encode(b); err != nil {
+				return err
+			}
+		}
+		return nil
+	case *tg.MessagesDialogsSlice:
+		b.PutID(0x71e094f3)
+		b.PutInt(v.Count)
+		b.PutVectorHeader(len(v.Dialogs))
+		for _, item := range v.Dialogs {
+			if err := item.Encode(b); err != nil {
+				return err
+			}
+		}
+		b.PutVectorHeader(len(v.Messages))
+		for _, item := range v.Messages {
+			if err := item.Encode(b); err != nil {
+				return err
+			}
+		}
+		b.PutVectorHeader(len(v.Chats))
+		for _, item := range v.Chats {
+			if err := item.Encode(b); err != nil {
+				return err
+			}
+		}
+		b.PutVectorHeader(len(v.Users))
+		for _, item := range v.Users {
+			if err := item.Encode(b); err != nil {
+				return err
+			}
+		}
+		return nil
+	default:
+		return d.raw.Encode(b)
+	}
+}
+
+func (w *wsArchiveRPC) closeAll() {
+	w.sessions.Range(func(k, v any) bool {
+		w.sessions.Delete(k)
+		v.(*wsSession).close()
+		return true
+	})
+}
+
+func (w *wsArchiveRPC) session(keyID [8]byte) (*wsSession, bool) {
+	v, ok := w.sessions.Load(keyID)
+	if !ok {
+		return nil, false
+	}
+	s := v.(*wsSession)
+	if !s.access.valid() {
+		w.sessions.Delete(keyID)
+		s.close()
+		return nil, false
+	}
+	return s, true
+}
+
+// legacyUserFull encodes users.userFull with layer 233 userFull#b90c2afd so
+// Telegram Web K can parse user profiles without Constructor not found errors.
+type legacyUserFull struct {
+	raw *tg.UsersUserFull
+}
+
+func (u legacyUserFull) Encode(b *bin.Buffer) error {
+	f := u.raw.FullUser
+	b.PutID(tg.UsersUserFullTypeID)
+	b.PutID(0xb90c2afd) // userFull layer 233
+	var flags bin.Fields
+	if f.About != "" {
+		flags.Set(1)
+	}
+	if f.ProfilePhoto != nil {
+		flags.Set(2)
+	}
+	if err := flags.Encode(b); err != nil {
+		return err
+	}
+	var flags2 bin.Fields
+	if err := flags2.Encode(b); err != nil {
+		return err
+	}
+	b.PutLong(f.ID)
+	if f.About != "" {
+		b.PutString(f.About)
+	}
+	b.PutID(0xf47741f7) // peerSettings layer 233
+	b.PutInt(0)         // empty flags
+	if f.ProfilePhoto != nil {
+		if err := f.ProfilePhoto.Encode(b); err != nil {
+			return err
+		}
+	}
+	if err := f.NotifySettings.Encode(b); err != nil {
+		return err
+	}
+	b.PutInt(f.CommonChatsCount)
+	b.PutVectorHeader(len(u.raw.Chats))
+	for _, c := range u.raw.Chats {
+		if err := c.Encode(b); err != nil {
+			return err
+		}
+	}
+	b.PutVectorHeader(len(u.raw.Users))
+	for _, usr := range u.raw.Users {
+		if err := usr.Encode(b); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (w *wsArchiveRPC) login(token []byte, keyID [8]byte) (bin.Encoder, error) {
+	if existing, ok := w.session(keyID); ok {
+		return &tg.AuthLoginTokenSuccess{Authorization: &tg.AuthAuthorization{User: existing.rpc.user(existing.rpc.self)}}, nil
+	}
+	access, ok := w.gate.redeem(token)
+	if !ok {
+		return nil, tgerr.New(401, "AUTH_TOKEN_INVALID")
+	}
+	dir := ""
+	if access.account != "main" {
+		dir = filepath.Join("accounts", access.account)
+	}
+	source, err := sql.Open("sqlite3", "file:"+filepath.Join("data", dir, "archive.sqlite")+"?_query_only=1&_busy_timeout=3000")
+	if err != nil {
+		return nil, err
+	}
+	source.SetMaxOpenConns(1)
+	if err = source.Ping(); err != nil {
+		_ = source.Close()
+		return nil, err
+	}
+	rpc := &archiveRPC{
+		gate:    w.gate,
+		access:  access,
+		keyID:   keyID,
+		archive: source,
+		media:   filepath.Join("media", dir),
+	}
+	_ = source.QueryRow("select v from settings where k='owner'").Scan(&rpc.self)
+	if rpc.self == 0 {
+		// Web K reserves folder 1 for archived dialogs. A missing owner must not alias it.
+		rpc.self = 999999999999
+	}
+	sess := &wsSession{access: access, archive: source, rpc: rpc}
+	if prev, loaded := w.sessions.LoadOrStore(keyID, sess); loaded {
+		_ = source.Close()
+		sess = prev.(*wsSession)
+	}
+	return &tg.AuthLoginTokenSuccess{Authorization: &tg.AuthAuthorization{User: sess.rpc.user(sess.rpc.self)}}, nil
+}
+
+func (w *wsArchiveRPC) OnMessage(s *tgtest.Server, r *tgtest.Request) (err error) {
+	defer func() {
+		if recover() != nil {
+			err = tgerr.New(500, "ARCHIVE_READ_ERROR")
+		}
+	}()
+	id, e := r.Buf.PeekID()
+	if e != nil {
+		return e
+	}
+	if id == mt.MsgsAckTypeID {
+		return nil
+	}
+	now := int(time.Now().Unix())
+	switch id {
+	case tg.HelpGetConfigRequestTypeID:
+		port := w.dcPort
+		if port == 0 {
+			port = 8080
+		}
+		return s.SendResult(r, &tg.Config{
+			ThisDC:           archiveDC,
+			Date:             now,
+			Expires:          now + 3600,
+			MessageLengthMax: 4096,
+			ChatSizeMax:      200,
+			DCOptions: []tg.DCOption{{
+				ID:        archiveDC,
+				IPAddress: "127.0.0.1",
+				Port:      port,
+			}},
+		})
+	case tg.HelpGetAppConfigRequestTypeID:
+		return s.SendResult(r, &tg.HelpAppConfig{Hash: 1, Config: &tg.JSONObject{}})
+	case tg.AuthImportLoginTokenRequestTypeID:
+		var req tg.AuthImportLoginTokenRequest
+		if req.Decode(r.Buf) != nil {
+			return tgerr.New(400, "BAD_REQUEST")
+		}
+		res, e := w.login(req.Token, r.Session.AuthKey.ID)
+		if e != nil {
+			return e
+		}
+		return s.SendResult(r, res)
+	case tg.AuthLogOutRequestTypeID:
+		if v, ok := w.sessions.LoadAndDelete(r.Session.AuthKey.ID); ok {
+			v.(*wsSession).close()
+		}
+		return s.SendResult(r, &tg.AuthLoggedOut{})
+	}
+
+	sess, ok := w.session(r.Session.AuthKey.ID)
+	if !ok {
+		return tgerr.New(401, "AUTH_KEY_UNREGISTERED")
+	}
+	a := sess.rpc
+	var result bin.Encoder
+	switch id {
+	case tg.MessagesGetDialogsRequestTypeID:
+		var q tg.MessagesGetDialogsRequest
+		if q.Decode(r.Buf) != nil {
+			return tgerr.New(400, "BAD_REQUEST")
+		}
+		res, err := a.dialogs(q)
+		if err != nil {
+			e = err
+			break
+		}
+		if l := w.clientLayer(r.Session.AuthKey.ID); l > 0 && l < 237 {
+			return s.SendResult(r, legacyDialogs{res})
+		}
+		result = res
+	case tg.MessagesGetHistoryRequestTypeID:
+		var q tg.MessagesGetHistoryRequest
+		if q.Decode(r.Buf) != nil {
+			return tgerr.New(400, "BAD_REQUEST")
+		}
+		result, e = a.history(q)
+	case tg.UploadGetFileRequestTypeID:
+		var q tg.UploadGetFileRequest
+		if q.Decode(r.Buf) != nil {
+			return tgerr.New(400, "BAD_REQUEST")
+		}
+		result, e = a.file(q)
+	case tg.MessagesGetCustomEmojiDocumentsRequestTypeID:
+		var q tg.MessagesGetCustomEmojiDocumentsRequest
+		if q.Decode(r.Buf) != nil || len(q.DocumentID) > 100 {
+			return tgerr.New(400, "BAD_REQUEST")
+		}
+		var docs []bin.Encoder
+		for _, docID := range q.DocumentID {
+			if d := a.emoji(docID); d != nil {
+				docs = append(docs, d)
+			}
+		}
+		return s.SendVector(r, docs...)
+	case tg.UsersGetUsersRequestTypeID:
+		var q tg.UsersGetUsersRequest
+		if q.Decode(r.Buf) != nil || len(q.ID) > 100 {
+			return tgerr.New(400, "BAD_REQUEST")
+		}
+		var users []bin.Encoder
+		for _, u := range q.ID {
+			switch v := u.(type) {
+			case *tg.InputUserSelf:
+				users = append(users, a.user(a.self))
+			case *tg.InputUser:
+				users = append(users, a.user(v.UserID))
+			default:
+				return tgerr.New(400, "USER_ID_INVALID")
+			}
+		}
+		return s.SendVector(r, users...)
+	case tg.UpdatesGetStateRequestTypeID:
+		result = &tg.UpdatesState{Date: now, Pts: 1, Qts: 1, Seq: 1}
+	case tg.UpdatesGetDifferenceRequestTypeID:
+		result = &tg.UpdatesDifferenceEmpty{Date: now, Seq: 1}
+	case tg.AccountGetContentSettingsRequestTypeID:
+		result = &tg.AccountContentSettings{}
+	case tg.MessagesGetAllDraftsRequestTypeID:
+		result = &tg.Updates{Date: now, Seq: 1}
+	case tg.MessagesGetScheduledHistoryRequestTypeID:
+		result = &tg.MessagesMessages{}
+	case tg.MessagesGetDialogFiltersRequestTypeID:
+		return s.SendResult(r, &tg.MessagesDialogFilters{})
+	case tg.MessagesGetPinnedDialogsRequestTypeID:
+		result = &tg.MessagesPeerDialogs{State: tg.UpdatesState{Date: now, Pts: 1, Qts: 1, Seq: 1}}
+	case tg.ContactsGetContactsRequestTypeID:
+		result = &tg.ContactsContacts{}
+	case tg.AccountGetThemesRequestTypeID:
+		result = &tg.AccountThemesNotModified{}
+	case tg.AccountGetAuthorizationsRequestTypeID:
+		result = &tg.AccountAuthorizations{}
+	case tg.AccountGetGlobalPrivacySettingsRequestTypeID:
+		result = &tg.GlobalPrivacySettings{}
+	case tg.MessagesGetFavedStickersRequestTypeID:
+		result = &tg.MessagesFavedStickersNotModified{}
+	case tg.MessagesGetSavedGifsRequestTypeID:
+		result = &tg.MessagesSavedGifsNotModified{}
+	case tg.MessagesGetAttachMenuBotsRequestTypeID:
+		result = &tg.AttachMenuBotsNotModified{}
+	case tg.MessagesGetSavedReactionTagsRequestTypeID:
+		result = &tg.MessagesSavedReactionTagsNotModified{}
+	case tg.LangpackGetDifferenceRequestTypeID:
+		var q tg.LangpackGetDifferenceRequest
+		_ = q.Decode(r.Buf)
+		result = &tg.LangPackDifference{LangCode: q.LangCode, FromVersion: q.FromVersion, Version: q.FromVersion}
+	case tg.LangpackGetLanguageRequestTypeID:
+		var q tg.LangpackGetLanguageRequest
+		_ = q.Decode(r.Buf)
+		result = &tg.LangPackLanguage{LangCode: q.LangCode, Name: q.LangCode, NativeName: q.LangCode, PluralCode: q.LangCode}
+	case tg.StoriesGetAllStoriesRequestTypeID:
+		result = &tg.StoriesAllStories{}
+	case tg.PaymentsGetStarsStatusRequestTypeID:
+		result = &tg.PaymentsStarsStatus{Balance: &tg.StarsAmount{}}
+	case tg.HelpGetPeerColorsRequestTypeID, tg.HelpGetPeerProfileColorsRequestTypeID:
+		result = &tg.HelpPeerColorsNotModified{}
+	case tg.ContactsGetTopPeersRequestTypeID:
+		result = &tg.ContactsTopPeersNotModified{}
+	case tg.CommunitiesGetJoinedCommunitiesRequestTypeID:
+		result = &tg.MessagesChats{}
+	case tg.MessagesGetFeaturedStickersRequestTypeID:
+		result = &tg.MessagesFeaturedStickersNotModified{}
+	case tg.ContactsGetBirthdaysRequestTypeID:
+		result = &tg.ContactsContactBirthdays{}
+	case tg.HelpGetPromoDataRequestTypeID:
+		result = &tg.HelpPromoDataEmpty{Expires: now + 3600}
+	case tg.AccountGetNotifySettingsRequestTypeID:
+		result = &tg.PeerNotifySettings{}
+	case tg.MessagesReceivedMessagesRequestTypeID:
+		return s.SendVector(r)
+	case tg.UsersGetFullUserRequestTypeID:
+		var q tg.UsersGetFullUserRequest
+		if q.Decode(r.Buf) != nil {
+			return tgerr.New(400, "BAD_REQUEST")
+		}
+		uf, err := a.fullUser(a.userID(q.ID))
+		if err != nil {
+			e = err
+			break
+		}
+		if l := w.clientLayer(r.Session.AuthKey.ID); l > 0 && l < 237 {
+			return s.SendResult(r, legacyUserFull{uf})
+		}
+		result = uf
+	default:
+		result, e = a.readMethod(s, r, id)
+		if result == nil && e == nil {
+			return nil
+		}
+	}
+	if e != nil {
+		var rpc *tgerr.Error
+		if errors.As(e, &rpc) {
+			return rpc
+		}
+		return tgerr.New(500, "ARCHIVE_READ_ERROR")
+	}
+	return s.SendResult(r, result)
+}
+
+// unpackExtendedInvoke unwraps Invoke*-like wrappers and nested GZIP payloads
+// sent by Telegram Web K over MTProto.
+func unpackExtendedInvoke(next tgtest.Handler) tgtest.Handler {
+	return tgtest.HandlerFunc(func(srv *tgtest.Server, req *tgtest.Request) error {
+		id, err := req.Buf.PeekID()
+		if err != nil {
+			return err
+		}
+		for {
+			var obj peekIDObject
+			var dec bin.Decoder
+			switch id {
+			case proto.GZIPTypeID:
+				var content proto.GZIP
+				if err := content.Decode(req.Buf); err != nil {
+					return err
+				}
+				req.Buf = &bin.Buffer{Buf: content.Data}
+				id, err = req.Buf.PeekID()
+				if err != nil {
+					return err
+				}
+				continue
+			case tg.InvokeWithLayerRequestTypeID:
+				inv := &tg.InvokeWithLayerRequest{Query: &obj}
+				if err := inv.Decode(req.Buf); err != nil {
+					return err
+				}
+				if rpc, ok := next.(*wsArchiveRPC); ok {
+					rpc.layers.Store(req.Session.AuthKey.ID, inv.Layer)
+				}
+				id = obj.TypeID
+				continue
+			case tg.InitConnectionRequestTypeID:
+				dec = &tg.InitConnectionRequest{Query: &obj}
+			case tg.InvokeWithoutUpdatesRequestTypeID:
+				dec = &tg.InvokeWithoutUpdatesRequest{Query: &obj}
+			case tg.InvokeAfterMsgRequestTypeID:
+				dec = &tg.InvokeAfterMsgRequest{Query: &obj}
+			case tg.InvokeAfterMsgsRequestTypeID:
+				dec = &tg.InvokeAfterMsgsRequest{Query: &obj}
+			case tg.InvokeWithMessagesRangeRequestTypeID:
+				dec = &tg.InvokeWithMessagesRangeRequest{Query: &obj}
+			default:
+				return next.OnMessage(srv, req)
+			}
+			if err := dec.Decode(req.Buf); err != nil {
+				return err
+			}
+			id = obj.TypeID
+		}
+	})
+}
+
+type peekIDObject struct {
+	TypeID uint32
+}
+
+func (t *peekIDObject) Decode(b *bin.Buffer) error {
+	id, err := b.PeekID()
+	if err != nil {
+		return err
+	}
+	t.TypeID = id
+	return nil
+}
+
+func (t *peekIDObject) Encode(*bin.Buffer) error {
+	return errors.New("peekIDObject must not be encoded")
+}
+
+func (g *gateway) ensureKeyLocked() error {
+	if g.key == nil {
+		key, err := rsa.GenerateKey(rand.Reader, 2048)
+		if err != nil {
+			return err
+		}
+		g.key = key
+	}
+	if g.tickets == nil {
+		g.tickets = make(map[string]grant)
+	}
+	if g.active == nil {
+		g.active = make(map[*wireConn]bool)
+	}
+	return nil
+}
+
+// customWSListener accepts MTProto WebSocket connections from loopback origins
+// (including cross-port localhost/127.0.0.1) and unwraps Obfuscated2 + codec tag.
+type customWSListener struct {
+	addr   net.Addr
+	ch     chan *customWSConn
+	closed *tdsync.Ready
+}
+
+type customWSConn struct {
+	closed  tdsync.Ready
+	reader  io.Reader
+	writer  io.Writer
+	pending []byte
+	net.Conn
+}
+
+func (c *customWSConn) Read(p []byte) (int, error) { return c.reader.Read(p) }
+func (c *customWSConn) Write(p []byte) (int, error) {
+	// gotd's Abridged/Intermediate codecs write the 1- or 4-byte length header
+	// separately from the payload; coalesce header + payload into one WS frame.
+	if (len(p) == 1 || len(p) == 4) && len(c.pending) == 0 {
+		c.pending = append(c.pending[:0], p...)
+		return len(p), nil
+	}
+	if len(c.pending) > 0 {
+		out := make([]byte, len(c.pending)+len(p))
+		copy(out, c.pending)
+		copy(out[len(c.pending):], p)
+		c.pending = nil
+		if _, err := c.writer.Write(out); err != nil {
+			return 0, err
+		}
+		return len(p), nil
+	}
+	return c.writer.Write(p)
+}
+func (c *customWSConn) Close() error {
+	c.closed.Signal()
+	return c.Conn.Close()
+}
+
+func newCustomWSListener(addr net.Addr) (net.Listener, http.Handler) {
+	l := &customWSListener{
+		addr:   addr,
+		ch:     make(chan *customWSConn, 8),
+		closed: tdsync.NewReady(),
+	}
+	return l, l
+}
+
+func (l *customWSListener) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	wsConn, err := websocket.Accept(w, r, &websocket.AcceptOptions{
+		Subprotocols:   []string{"binary"},
+		OriginPatterns: []string{"127.0.0.1:*", "localhost:*", "127.0.0.1", "localhost"},
+	})
+	if err != nil {
+		return
+	}
+	defer func() { _ = wsConn.Close(websocket.StatusNormalClosure, "Close") }()
+
+	conn := wsutil.NetConn(wsConn)
+	rw, md, err := obfuscated2.Accept(conn, nil)
+	if err != nil {
+		return
+	}
+	var tag *bytes.Reader
+	if md.Protocol[0] == codec.AbridgedClientStart[0] {
+		tag = bytes.NewReader(md.Protocol[:1])
+	} else {
+		tag = bytes.NewReader(md.Protocol[:])
+	}
+	accepted := &customWSConn{
+		closed: *tdsync.NewReady(),
+		reader: io.MultiReader(tag, rw),
+		writer: rw,
+		Conn:   conn,
+	}
+	select {
+	case <-r.Context().Done():
+		return
+	case <-l.closed.Ready():
+		return
+	case l.ch <- accepted:
+	}
+	select {
+	case <-r.Context().Done():
+	case <-l.closed.Ready():
+	case <-accepted.closed.Ready():
+	}
+}
+
+func (l *customWSListener) Accept() (net.Conn, error) {
+	for {
+		select {
+		case <-l.closed.Ready():
+			return nil, net.ErrClosed
+		case c := <-l.ch:
+			return c, nil
+		}
+	}
+}
+func (l *customWSListener) Close() error   { l.closed.Signal(); return nil }
+func (l *customWSListener) Addr() net.Addr { return l.addr }
+
+func (g *gateway) ensureWS() (http.Handler, error) {
+	g.Lock()
+	defer g.Unlock()
+	if g.wsHandler != nil {
+		return g.wsHandler, nil
+	}
+	if err := g.ensureKeyLocked(); err != nil {
+		return nil, err
+	}
+	addr := &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 8080}
+	listener, handler := newCustomWSListener(addr)
+	rpc := &wsArchiveRPC{gate: g, dcPort: addr.Port}
+	srv := tgtest.NewServer(
+		tgtest.NewPrivateKey(g.key),
+		unpackExtendedInvoke(rpc),
+		tgtest.ServerOptions{
+			DC:           archiveDC,
+			ReadTimeout:  3 * time.Minute,
+			WriteTimeout: 30 * time.Second,
+		},
+	)
+	ctx, cancel := context.WithCancel(context.Background())
+	g.wsHandler = handler
+	g.wsCancel = cancel
+	g.wsRPC = rpc
+	go func() {
+		_ = srv.Serve(ctx, transport.Listen(listener))
+	}()
+	return handler, nil
+}
+
+func allowedWSOrigin(origin string) bool {
+	if origin == "" {
+		return true
+	}
+	return strings.HasPrefix(origin, "http://127.0.0.1:") ||
+		strings.HasPrefix(origin, "http://localhost:") ||
+		origin == "http://127.0.0.1" ||
+		origin == "http://localhost"
+}
+
+func (g *gateway) serveWS(w http.ResponseWriter, r *http.Request) {
+	if !allowedWSOrigin(r.Header.Get("Origin")) {
+		http.Error(w, "Forbidden", http.StatusForbidden)
+		return
+	}
+	h, err := g.ensureWS()
+	if err != nil {
+		http.Error(w, "MTProto WebSocket unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	h.ServeHTTP(w, r)
+}
+
+func wsURLFromRequest(r *http.Request) string {
+	if v := os.Getenv("ARCHIVE_MT_WS_URL"); v != "" {
+		return v
+	}
+	return "ws://127.0.0.1:8091/apiws"
+}

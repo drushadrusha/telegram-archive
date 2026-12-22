@@ -31,6 +31,8 @@ type connectionProfile struct {
 	Expires   int64  `json:"expires"`
 	Layer     int    `json:"layer"`
 	DC        int    `json:"dc"`
+	WSURL     string `json:"wsUrl,omitempty"`
+	UserID    int64  `json:"userId,omitempty"`
 }
 type grant struct {
 	account, cookie string
@@ -46,10 +48,13 @@ func (g grant) valid() bool {
 
 type gateway struct {
 	sync.Mutex
-	key      *rsa.PrivateKey
-	listener net.Listener
-	tickets  map[string]grant
-	active   map[*wireConn]bool
+	key       *rsa.PrivateKey
+	listener  net.Listener
+	tickets   map[string]grant
+	active    map[*wireConn]bool
+	wsHandler http.Handler
+	wsCancel  context.CancelFunc
+	wsRPC     *wsArchiveRPC
 }
 
 var gatewayMT = new(gateway)
@@ -89,7 +94,7 @@ func (g *gateway) issue(account, cookie, addr string) (connectionProfile, error)
 	exp := time.Now().Add(5 * time.Minute)
 	g.tickets[string(token)] = grant{account, cookie, exp}
 	pub := pem.EncodeToMemory(&pem.Block{Type: "RSA PUBLIC KEY", Bytes: x509.MarshalPKCS1PublicKey(&g.key.PublicKey)})
-	return connectionProfile{string(pub), token, exp.Unix(), tg.Layer, archiveDC}, nil
+	return connectionProfile{PublicKey: string(pub), Token: token, Expires: exp.Unix(), Layer: tg.Layer, DC: archiveDC}, nil
 }
 func (g *gateway) redeem(token []byte) (grant, bool) {
 	g.Lock()
@@ -111,7 +116,16 @@ func (g *gateway) stop() {
 	for c := range g.active {
 		c.Close()
 	}
+	if g.wsCancel != nil {
+		g.wsCancel()
+	}
+	if g.wsRPC != nil {
+		g.wsRPC.closeAll()
+	}
 	g.listener = nil
+	g.wsHandler = nil
+	g.wsCancel = nil
+	g.wsRPC = nil
 	g.key = nil
 	g.tickets = nil
 }
@@ -325,6 +339,18 @@ func mtTicket(r *http.Request, account string) connectionProfile {
 	profile, e := gatewayMT.issue(account, c.Value, addr)
 	if e != nil {
 		panic("Cannot open MTProto listener. Check the port and pending invites.")
+	}
+	profile.WSURL = wsURLFromRequest(r)
+	dir := ""
+	if account != "main" {
+		dir = filepath.Join("accounts", account)
+	}
+	if source, err := sql.Open("sqlite3", "file:"+filepath.Join("data", dir, "archive.sqlite")+"?mode=ro&_query_only=1&_busy_timeout=3000"); err == nil {
+		_ = source.QueryRow("select v from settings where k='owner'").Scan(&profile.UserID)
+		_ = source.Close()
+	}
+	if profile.UserID == 0 {
+		profile.UserID = 999999999999
 	}
 	return profile
 }

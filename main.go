@@ -183,6 +183,10 @@ func handler(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("X-Frame-Options", "DENY")
 	p := r.URL.Path
+	if profileID == "main" && p == "/apiws" {
+		gatewayMT.serveWS(w, r)
+		return
+	}
 	if profileID == "main" && strings.HasPrefix(p, "/api/reader/") {
 		readerAPI(w, r)
 		return

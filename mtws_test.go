@@ -1,0 +1,166 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/x509"
+	"encoding/pem"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/gotd/td/exchange"
+	"github.com/gotd/td/mtproto"
+	"github.com/gotd/td/telegram/dcs"
+	"github.com/gotd/td/tg"
+	"github.com/gotd/td/tgerr"
+	"github.com/gotd/td/transport"
+)
+
+func TestArchiveWebSocketMTProto(t *testing.T) {
+	fixture(t)
+	token := random()
+	sessions[token] = time.Now().Add(time.Hour)
+	defer delete(sessions, token)
+	set("owner", "52")
+	run(`insert into chats(id,title,kind,archived) values('g11','Web K room','Group',1),('u14','Alex','Private',1);
+ insert into aliases values('u14','Alias')`)
+	data := randBytes(readerBlock + 512)
+	check(os.WriteFile("original", data, 0600))
+	hash, err := checksum("original")
+	check(err)
+	check(os.MkdirAll(filepath.Dir(object(hash)), 0700))
+	check(os.Rename("original", object(hash)))
+	run("insert into files(key,kind,size,hash) values('d777','Videos',?,?)", len(data), hash)
+	run("insert into refs values('g11',9,'d777')")
+	m := Message{Chat: "g11", ID: 9, Date: 120, Sender: "u14", Text: "Hello WS", Assets: []Asset{{Key: "d777", Name: "Clip.mp4", Kind: "Videos", Size: int64(len(data)), Mime: "video/mp4"}}}
+	run("insert into messages(chat,id,date,body,text)values('g11',9,120,?,'Hello WS')", js(m))
+
+	g := new(gateway)
+	profile, err := g.issue("main", token, "127.0.0.1:0")
+	check(err)
+	defer g.stop()
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		g.serveWS(w, r)
+	}))
+	defer srv.Close()
+	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http") + "/apiws"
+
+	block, _ := pem.Decode([]byte(profile.PublicKey))
+	key, err := x509.ParsePKCS1PublicKey(block.Bytes)
+	check(err)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	resolver := dcs.Websocket(dcs.WebsocketOptions{})
+	dcList := dcs.List{Domains: map[int]string{archiveDC: wsURL}}
+
+	// Primary client connection over WebSocket + Obfuscated2 (same transport as Telegram Web K).
+	conn := mtproto.New(func(ctx context.Context) (transport.Conn, error) {
+		return resolver.Primary(ctx, archiveDC, dcList)
+	}, mtproto.Options{
+		DC:         archiveDC,
+		PublicKeys: []exchange.PublicKey{{RSA: key}},
+	})
+	runCtx, runCancel := context.WithCancel(ctx)
+	defer runCancel()
+	err = conn.Run(runCtx, func(ctx context.Context) error {
+		t.Log("conn.Run callback started")
+		api := tg.NewClient(conn)
+		login, err := api.AuthImportLoginToken(ctx, profile.Token)
+		if err != nil {
+			return err
+		}
+		t.Log("AuthImportLoginToken ok")
+		if _, ok := login.(*tg.AuthLoginTokenSuccess); !ok {
+			t.Fatalf("unexpected login result: %T", login)
+		}
+		// One-time token must be consumed.
+		if _, ok := g.redeem(profile.Token); ok {
+			t.Fatal("login token reused")
+		}
+		// Bootstrap RPCs used by Web K without any HTTP bridge.
+		if _, err := api.HelpGetConfig(ctx); err != nil {
+			t.Fatalf("help.getConfig: %v", err)
+		}
+		t.Log("HelpGetConfig ok")
+		if _, err := api.HelpGetAppConfig(ctx, 0); err != nil {
+			t.Fatalf("help.getAppConfig: %v", err)
+		}
+		t.Log("HelpGetAppConfig ok")
+		if _, err := api.UpdatesGetState(ctx); err != nil {
+			t.Fatalf("updates.getState: %v", err)
+		}
+		if _, err := api.MessagesGetDialogFilters(ctx); err != nil {
+			t.Fatalf("messages.getDialogFilters: %v", err)
+		}
+		if _, err := api.ContactsGetContacts(ctx, 0); err != nil {
+			t.Fatalf("contacts.getContacts: %v", err)
+		}
+		t.Log("bootstrap RPCs ok")
+		dialogs, err := api.MessagesGetDialogs(ctx, &tg.MessagesGetDialogsRequest{
+			OffsetPeer: &tg.InputPeerEmpty{},
+			Limit:      50,
+		})
+		if err != nil {
+			t.Fatalf("messages.getDialogs: %v", err)
+		}
+		d, ok := dialogs.AsModified()
+		if !ok || len(d.GetDialogs()) != 2 {
+			t.Fatalf("expected 2 dialogs, got %#v", dialogs)
+		}
+		t.Log("MessagesGetDialogs ok")
+		hist, err := api.MessagesGetHistory(ctx, &tg.MessagesGetHistoryRequest{
+			Peer:  &tg.InputPeerChat{ChatID: 11},
+			Limit: 20,
+		})
+		if err != nil {
+			t.Fatalf("messages.getHistory: %v", err)
+		}
+		hm, ok := hist.AsModified()
+		if !ok || len(hm.GetMessages()) != 1 {
+			t.Fatalf("expected 1 message, got %#v", hist)
+		}
+		t.Log("MessagesGetHistory ok")
+		// Download file directly over MTProto upload.getFile.
+		var got bytes.Buffer
+		for off := 0; off < len(data); {
+			res, err := api.UploadGetFile(ctx, &tg.UploadGetFileRequest{
+				Location: &tg.InputDocumentFileLocation{ID: 777},
+				Offset:   int64(off),
+				Limit:    readerBlock,
+			})
+			if err != nil {
+				t.Fatalf("upload.getFile at %d: %v", off, err)
+			}
+			chunk := res.(*tg.UploadFile).Bytes
+			got.Write(chunk)
+			off += len(chunk)
+		}
+		if !bytes.Equal(got.Bytes(), data) {
+			t.Fatalf("downloaded bytes mismatch: got %d want %d", got.Len(), len(data))
+		}
+		t.Log("UploadGetFile ok")
+		// Write RPC must be rejected.
+		if _, err := api.MessagesSendMessage(ctx, &tg.MessagesSendMessageRequest{
+			Peer:     &tg.InputPeerChat{ChatID: 11},
+			Message:  "nope",
+			RandomID: 1,
+		}); !tgerr.Is(err, "ARCHIVE_READ_ONLY") {
+			t.Fatalf("expected ARCHIVE_READ_ONLY, got %v", err)
+		}
+		t.Log("MessagesSendMessage rejected ok")
+		runCancel()
+		return nil
+	})
+	if err != nil && !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+}
