@@ -673,6 +673,56 @@ func (w *wsArchiveRPC) OnMessage(s *tgtest.Server, r *tgtest.Request) (err error
 		result = &tg.HelpCountriesList{}
 	case tg.ContactsGetContactsRequestTypeID:
 		result = a.archivedContacts()
+	case tg.ContactsAddContactRequestTypeID:
+		var q tg.ContactsAddContactRequest
+		if q.Decode(r.Buf) != nil {
+			return tgerr.New(400, "BAD_REQUEST")
+		}
+		uid := a.userID(q.ID)
+		if uid <= 0 || uid == archiveBotID {
+			return tgerr.New(400, "USER_ID_INVALID")
+		}
+		name := strings.TrimSpace(q.FirstName + " " + q.LastName)
+		if name == "" {
+			return tgerr.New(400, "FIRSTNAME_INVALID")
+		}
+		if err := saveArchiveAlias(a.access.account, fmt.Sprintf("u%d", uid), name); err != nil {
+			return tgerr.New(500, "ALIAS_SAVE_FAILED")
+		}
+		a.cache.mu.Lock()
+		a.cache.expires = time.Time{}
+		a.cache.mu.Unlock()
+		result = &tg.Updates{
+			Users: []tg.UserClass{a.user(uid)},
+			Date:  now,
+			Seq:   1,
+		}
+	case tg.PaymentsGetPremiumGiftCodeOptionsRequestTypeID:
+		return s.SendVector(r)
+	case tg.MessagesGetPaidReactionPrivacyRequestTypeID:
+		result = &tg.Updates{Date: now, Seq: 1}
+	case tg.StoriesGetPeerStoriesRequestTypeID:
+		var q tg.StoriesGetPeerStoriesRequest
+		_ = q.Decode(r.Buf)
+		peer := wirePeer(a.peerKey(q.Peer))
+		if peer == nil {
+			peer = &tg.PeerUser{}
+		}
+		result = &tg.StoriesPeerStories{Stories: tg.PeerStories{Peer: peer}}
+	case tg.HelpGetTimezonesListRequestTypeID:
+		result = &tg.HelpTimezonesList{}
+	case tg.MessagesGetSavedHistoryRequestTypeID:
+		result = &tg.MessagesMessages{}
+	case tg.StoriesGetPinnedStoriesRequestTypeID:
+		result = &tg.StoriesStories{}
+	case tg.PhotosGetUserPhotosRequestTypeID:
+		result = &tg.PhotosPhotos{}
+	case tg.MessagesReadHistoryRequestTypeID:
+		result = &tg.MessagesAffectedMessages{Pts: 1, PtsCount: 0}
+	case tg.ChannelsGetChannelRecommendationsRequestTypeID:
+		result = &tg.MessagesChats{}
+	case tg.AccountGetPrivacyRequestTypeID:
+		result = &tg.AccountPrivacyRules{Rules: []tg.PrivacyRuleClass{&tg.PrivacyValueAllowAll{}}}
 	case tg.AccountGetThemesRequestTypeID:
 		var q tg.AccountGetThemesRequest
 		_ = q.Decode(r.Buf)
@@ -1120,6 +1170,48 @@ func (g *gateway) serveWS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.ServeHTTP(w, r)
+}
+
+func saveArchiveAlias(account, peer, name string) error {
+	if account == "main" {
+		if name != "" {
+			run("replace into aliases values(?,?)", peer, name)
+		} else {
+			run("delete from aliases where peer=?", peer)
+		}
+		return nil
+	}
+	if !validProfile.MatchString(account) {
+		return errors.New("invalid account")
+	}
+	socket := filepath.Join("data", "accounts", account, "api.sock")
+	body, err := json.Marshal(M{"account": peer, "value": name})
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequest(http.MethodPost, "http://account/api/archive/alias", bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Archive", "1")
+	client := &http.Client{
+		Timeout: 10 * time.Second,
+		Transport: &http.Transport{
+			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+				return new(net.Dialer).DialContext(ctx, "unix", socket)
+			},
+		},
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode >= 400 {
+		return errors.New("alias save failed")
+	}
+	return nil
 }
 
 func enqueueTranscript(account, key string) error {
