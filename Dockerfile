@@ -9,7 +9,7 @@ FROM golang:1.26-bookworm AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
-COPY *.go emoji-keywords.tsv ./
+COPY *.go bot_*.png emoji-keywords.tsv ./
 RUN --mount=type=cache,target=/root/.cache/go-build GOMEMLIMIT=2600MiB GOMAXPROCS=2 go build -gcflags="github.com/gotd/td/tg=-N -l -dwarf=false" -tags sqlite_fts5 -o /server .
 
 FROM debian:bookworm-slim

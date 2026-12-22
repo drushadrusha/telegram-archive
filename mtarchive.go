@@ -378,6 +378,13 @@ func (a *archiveRPC) file(q tg.UploadGetFileRequest) (bin.Encoder, error) {
 	var key, hash string
 	switch loc := q.Location.(type) {
 	case *tg.InputPeerPhotoFileLocation:
+		if img := botAvatarBytes(loc.PhotoID); len(img) > 0 {
+			end := min(len(img), int(q.Offset)+q.Limit)
+			if int(q.Offset) >= len(img) {
+				return &tg.UploadFile{Type: &tg.StorageFilePng{}}, nil
+			}
+			return &tg.UploadFile{Type: &tg.StorageFilePng{}, Bytes: img[q.Offset:end]}, nil
+		}
 		id, h := a.avatar(a.peerKey(loc.Peer))
 		if id == 0 || id != loc.PhotoID {
 			return nil, tgerr.New(400, "FILE_ID_INVALID")
@@ -388,6 +395,13 @@ func (a *archiveRPC) file(q tg.UploadGetFileRequest) (bin.Encoder, error) {
 			key = fmt.Sprint("d", loc.ID)
 		}
 	case *tg.InputPhotoFileLocation:
+		if img := botAvatarBytes(loc.ID); len(img) > 0 {
+			end := min(len(img), int(q.Offset)+q.Limit)
+			if int(q.Offset) >= len(img) {
+				return &tg.UploadFile{Type: &tg.StorageFilePng{}}, nil
+			}
+			return &tg.UploadFile{Type: &tg.StorageFilePng{}, Bytes: img[q.Offset:end]}, nil
+		}
 		key = fmt.Sprint("p", loc.ID, "_", loc.ThumbSize)
 	}
 	if hash == "" && key != "" {

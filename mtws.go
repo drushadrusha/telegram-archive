@@ -846,6 +846,13 @@ func (w *wsArchiveRPC) OnMessage(s *tgtest.Server, r *tgtest.Request) (err error
 		result = &tg.MessagesSavedGifs{Gifs: pickerDocs(assets)}
 	case tg.MessagesGetAttachMenuBotsRequestTypeID:
 		result = &tg.AttachMenuBots{}
+	case tg.BotsGetPopularAppBotsRequestTypeID:
+		result = &tg.BotsPopularAppBots{
+			Users: []tg.UserClass{
+				archiveBotUser(archiveBotID),
+				archiveBotUser(storyBotID),
+			},
+		}
 	case tg.MessagesGetSavedReactionTagsRequestTypeID:
 		result = &tg.MessagesSavedReactionTags{}
 	case tg.MessagesGetStickersRequestTypeID:

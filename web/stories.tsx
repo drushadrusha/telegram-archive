@@ -415,11 +415,11 @@ export function StoryArchivePanel({
               const imported = tab === "account" && isImported(s);
               const checked = selected.includes(s.id);
               const isVideo = s.kind !== "Photos";
+              const localKey = s.key || local?.key || "";
               const thumb = s.thumb || local?.thumb || "";
+              const fullPhotoSrc = !isVideo && localKey ? `${base}media/${localKey}` : "";
               const videoPosterSrc =
-                !thumb && isVideo && local?.key
-                  ? `${base}media/${local.key}#t=0.1`
-                  : "";
+                isVideo && localKey ? `${base}media/${localKey}#t=0.1` : "";
               const date = new Date(s.date * 1000).toLocaleDateString(undefined, {
                 day: "numeric",
                 month: "short",
@@ -435,16 +435,19 @@ export function StoryArchivePanel({
                     aria-label={"Preview story " + s.id}
                     onClick={() => show(local ? { ...s, key: local.key, thumb: thumb || local.thumb, saved: true } : s)}
                   >
-                    {thumb ? (
-                      <img loading="lazy" src={thumb} alt="" />
+                    {fullPhotoSrc ? (
+                      <img loading="lazy" src={fullPhotoSrc} alt="" />
                     ) : videoPosterSrc ? (
                       <video
                         className="storyTileVideo"
                         muted
                         playsInline
                         preload="metadata"
+                        poster={thumb || undefined}
                         src={videoPosterSrc}
                       />
+                    ) : thumb ? (
+                      <img loading="lazy" src={thumb} alt="" />
                     ) : (
                       <div className="storyTilePlaceholder">
                         {isVideo ? <PlayIcon /> : null}

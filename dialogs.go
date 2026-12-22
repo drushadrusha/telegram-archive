@@ -129,6 +129,8 @@ func connectedClient(id string) *telegram.Client {
 }
 
 // Only accept a photo belonging to this dialog. Never accept file locations from the browser.
+var dialogPhotoCache = newDiskCache("data/avatars")
+
 func serveDialogPhoto(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	id := q.Get("chat")
@@ -140,12 +142,21 @@ func serveDialogPhoto(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	cacheKey := fmt.Sprint(pic)
+	if cached, ok := dialogPhotoCache.get(cacheKey); ok {
+		w.Header().Set("Content-Type", "image/jpeg")
+		w.Header().Set("Cache-Control", "public, max-age=604800, immutable")
+		_, _ = w.Write(cached)
+		return
+	}
 	live.Lock()
 	cached := live.photos[pic]
 	live.Unlock()
 	if cached != nil {
+		dialogPhotoCache.set(cacheKey, cached)
 		w.Header().Set("Content-Type", "image/jpeg")
-		w.Write(cached)
+		w.Header().Set("Cache-Control", "public, max-age=604800, immutable")
+		_, _ = w.Write(cached)
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
@@ -161,7 +172,9 @@ func serveDialogPhoto(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	dialogPhotoCache.set(cacheKey, img.Bytes)
 	w.Header().Set("Content-Type", "image/jpeg")
+	w.Header().Set("Cache-Control", "public, max-age=604800, immutable")
 	live.Lock()
 	if live.client == c && (live.state == "ready" || live.state == "loading") {
 		if live.photos == nil {
@@ -176,7 +189,7 @@ func serveDialogPhoto(w http.ResponseWriter, r *http.Request) {
 		live.photos[pic] = img.Bytes
 	}
 	live.Unlock()
-	w.Write(img.Bytes)
+	_, _ = w.Write(img.Bytes)
 }
 
 func previewMessage(id string, msg tg.MessageClass, names map[string]string) Message {

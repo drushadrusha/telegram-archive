@@ -1,6 +1,7 @@
 package main
 
 import (
+	_ "embed"
 	"net/url"
 	"os"
 	"time"
@@ -8,6 +9,34 @@ import (
 	"github.com/gotd/td/bin"
 	"github.com/gotd/td/tg"
 )
+
+//go:embed bot_chat_archive.png
+var chatArchiveAvatarPNG []byte
+
+//go:embed bot_story_archive.png
+var storyArchiveAvatarPNG []byte
+
+const (
+	archiveBotPhotoID int64 = 7770001001
+	storyBotPhotoID   int64 = 7770001011
+)
+
+func botPhotoID(id int64) int64 {
+	if id == storyBotID {
+		return storyBotPhotoID
+	}
+	return archiveBotPhotoID
+}
+
+func botAvatarBytes(photoID int64) []byte {
+	switch photoID {
+	case archiveBotPhotoID:
+		return chatArchiveAvatarPNG
+	case storyBotPhotoID:
+		return storyArchiveAvatarPNG
+	}
+	return nil
+}
 
 const archiveBotID int64 = 777000100
 
@@ -46,6 +75,7 @@ func archiveBotUser(id int64) *tg.User {
 		BotInfoVersion: 1,
 		FirstName:      "Chat Archive",
 		Username:       "archive_bot",
+		Photo:          &tg.UserProfilePhoto{PhotoID: botPhotoID(id), DCID: archiveDC},
 	}
 	if id == storyBotID {
 		u.FirstName = "Story Archive"
