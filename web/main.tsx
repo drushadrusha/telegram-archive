@@ -1,19 +1,15 @@
-import { Reader, MTSettings } from "./reader";
-import { reader } from "./api";
+import { Reader } from "./reader";
+import { reader, profile, base, api, warn, color, type Status } from "./api";
 import { Loading } from "./loading";
-import { Accounts, Modal } from "./controls";
-import { profile, base } from "./api";
-import { useDialogs, DialogList, LiveChat } from "./dialogs";
-import { Directory } from "./members";
+import { useDialogs, DialogList } from "./dialogs";
+import { Telegram, Backups, Cooldown } from "./backup";
+import { Wallpaper, readWallpaper } from "./wallpaper";
 import "./global.css";
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useCallback } from "react";
 import { createRoot } from "react-dom/client";
 import {
   Archive,
   Search,
-  Send,
-  HardDrive,
-  Settings as Gear,
   ArrowLeft,
   ArrowRight,
   LockKeyhole,
@@ -21,13 +17,24 @@ import {
   Eye,
   EyeOff,
   ShieldCheck,
+  Plus,
+  ChevronRight,
+  User,
 } from "lucide-react";
-import { api, warn, day, time, preview, type Chat, type Status } from "./api";
-import { Conversation, Avatar, Results } from "./archive";
-import { Telegram, Storage, Settings, Backups, Cooldown } from "./backup";
-import { ExampleChat, ExampleRow } from "./examples";
 import styles from "./style.module.css";
-import { Wallpaper, WallpaperPicker, readWallpaper } from "./wallpaper";
+
+type Account = { id: string; label: string; display: string; owner?: string };
+type View = "accounts" | "addAccount" | "auth" | "chats" | "backup";
+
+const accountLabel = (a: Account) =>
+  a.label || a.display || (a.id === "main" ? "Main account" : "New account");
+
+function switchProfile(id: string, step: "chats" | "auth") {
+  sessionStorage.setItem("profile", id);
+  sessionStorage.setItem("autoStep", step);
+  location.reload();
+}
+
 function Unlock({
   setup,
   enter,
@@ -157,13 +164,14 @@ function Unlock({
     </div>
   );
 }
+
 function App() {
   const [s, status] = useState<Status>(),
+    [accounts, setAccounts] = useState<Account[]>(),
     [locked, lock] = useState(false),
     [setup, initialize] = useState(false),
-    [onboarding, onboard] = useState(false),
     [notice, notify] = useState(""),
-    [theme, change] = useState(localStorage.theme || "System");
+    [theme] = useState(localStorage.theme || "System");
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
     localStorage.theme = theme;
@@ -186,6 +194,13 @@ function App() {
     const t = setTimeout(() => notify(""), 4500);
     return () => clearTimeout(t);
   }, [notice]);
+  const loadAccounts = useCallback(
+    () =>
+      api<Account[]>("accounts")
+        .then(setAccounts)
+        .catch(() => setAccounts([])),
+    [],
+  );
   useEffect(() => {
     if (locked) return;
     let events: EventSource | undefined,
@@ -202,7 +217,7 @@ function App() {
           lock(true);
           return;
         }
-        await load();
+        await Promise.all([load(), loadAccounts()]);
         if (dead) return;
         events = new EventSource(base + "events");
         events.onmessage = (e) => {
@@ -220,26 +235,20 @@ function App() {
       dead = true;
       events?.close();
     };
-  }, [locked]);
+  }, [locked, loadAccounts]);
   return (
     <main className={styles.app}>
-      {!s && <Wallpaper value="Auto" />}
+      {(!s || !accounts) && <Wallpaper value="Auto" />}
       {locked ? (
         <Unlock
           setup={setup}
-          enter={(configure) => {
+          enter={() => {
             initialize(false);
-            onboard(configure);
             lock(false);
           }}
         />
-      ) : s ? (
-        <Dashboard
-          s={s}
-          theme={theme}
-          change={change}
-          onboarding={onboarding}
-        />
+      ) : s && accounts ? (
+        <Importer s={s} accounts={accounts} reloadAccounts={loadAccounts} />
       ) : (
         <div className="day">
           <Loading>Opening archive…</Loading>
@@ -248,6 +257,7 @@ function App() {
               style={{ color: "inherit" }}
               onClick={() => {
                 sessionStorage.removeItem("profile");
+                sessionStorage.removeItem("autoStep");
                 location.reload();
               }}
             >
@@ -264,287 +274,271 @@ function App() {
     </main>
   );
 }
-function Dashboard({
-  onboarding,
+
+function Importer({
   s,
-  theme,
-  change,
+  accounts,
+  reloadAccounts,
 }: {
-  onboarding: boolean;
   s: Status;
-  theme: string;
-  change: (v: string) => void;
+  accounts: Account[];
+  reloadAccounts: () => Promise<void>;
 }) {
-  const [view, show] = useState(
-      sessionStorage.getItem("connect") === profile ||
-        (onboarding && s.state === "unconfigured")
-        ? "Telegram"
-        : "Archive",
-    ),
-    [chat, select] = useState(""),
-    [q, search] = useState(""),
-    [chats, list] = useState<Chat[]>([]),
-    [target, jump] = useState(0);
-  function openChat(id: string) {
-    search("");
-    select(id);
-    jump(0);
-    show("Archive");
-  }
-  const [revision, refresh] = useState(0),
-    [backup, review] = useState(false);
-  useEffect(() => {
-    sessionStorage.removeItem("connect");
-    const changed = () => {
-      jump(0);
-      refresh((n) => n + 1);
-    };
-    window.addEventListener("archiveChanged", changed);
-    return () => window.removeEventListener("archiveChanged", changed);
-  }, []);
-  useEffect(() => {
-    const escape = (e: KeyboardEvent) => {
-      if (
-        e.key !== "Escape" ||
-        e.defaultPrevented ||
-        document.querySelector("dialog[open],.overlay")
-      )
-        return;
-      if (["Archive", "Telegram", "Examples"].includes(view)) {
-        dialogs.select("");
-        search("");
-        back();
-      }
-    };
-    window.addEventListener("keydown", escape);
-    return () => window.removeEventListener("keydown", escape);
+  const online = s.state === "ready" || s.state === "loading";
+  const hasAuthorized = online || accounts.some((a) => !!a.owner);
+  const [view, setView] = useState<View>(() => {
+    const autoStep = sessionStorage.getItem("autoStep");
+    sessionStorage.removeItem("autoStep");
+    if (autoStep === "chats" && online) return "chats";
+    if (autoStep === "auth") return "auth";
+    return hasAuthorized ? "accounts" : "auth";
   });
-  const [wallpaper, choose] = useState(readWallpaper);
-  const dialogs = useDialogs(s, view === "Telegram");
-  const liveList = view === "Telegram" && dialogs.online;
-  const current = chats.find((c) => c.id === chat);
+  const [q, setQ] = useState("");
+  const [wallpaper] = useState(readWallpaper);
+  const dialogs = useDialogs(s, view === "chats");
+  const activeAccount = accounts.find((a) => a.id === profile);
+  const activeJob =
+    s.job[0] && !["Completed", "Cancelled"].includes(s.job[0].state)
+      ? s.job[0]
+      : undefined;
+
   useEffect(() => {
-    api<Chat[]>("archive/chats").then(list).catch(warn);
-  }, [s.job[0]?.state, revision]);
+    if (view === "auth" && online) {
+      void reloadAccounts();
+      setView("chats");
+    }
+  }, [view, online, reloadAccounts]);
+
   const start = (ids: string[], full = false) =>
     api("scans", { chats: ids, full })
       .then(() => {
         dialogs.choose([]);
-        review(true);
+        setView("backup");
       })
       .catch(warn);
-  const back = () => {
-    show("Archive");
-    select("");
-    jump(0);
-  };
+
   return (
     <>
       <Wallpaper value={wallpaper} />
-      {backup && (
-        <Modal title="Backup" close={() => review(false)}>
-          <Backups s={s} start={start} focus />
-        </Modal>
-      )}
-      <aside
-        className={
-          "sidebar" +
-          ((liveList ? dialogs.current : view !== "Archive" || current)
-            ? " hide"
-            : "")
-        }
-      >
-        <header>
-          <Accounts />
-          {s.job[0] && !["Completed", "Cancelled"].includes(s.job[0].state) && (
-            <button title="Current backup" onClick={() => review(true)}>
-              <CloudDownload />
-            </button>
-          )}
-          <button
-            style={{ marginLeft: "auto" }}
-            onClick={() => show("Settings")}
-            title="Settings"
-          >
-            <Gear />
-          </button>
-        </header>
-        <div className="search">
-          <Search size={19} />
-          <input
-            placeholder={liveList ? "Search Telegram" : "Search"}
-            value={q}
-            onChange={(e) => search(e.target.value)}
-          />
-        </div>
-        <div className="tabs">
-          {["Archive", "Telegram", "People"].map((v) => (
-            <button
-              key={v}
-              className={v === view ? "active" : ""}
-              onClick={() => {
-                search("");
-                dialogs.select("");
-                v === "Archive" ? back() : show(v);
-              }}
-            >
-              {v}
-            </button>
-          ))}
-        </div>
-        {liveList ? (
-          <DialogList dialogs={dialogs} q={q} start={start} error={s.error} />
-        ) : (
-          <div className="list">
-            {chats
-              .filter((c) => c.title.toLowerCase().includes(q.toLowerCase()))
-              .map((c) => {
-                const m = c.last && JSON.parse(c.last);
-                return (
-                  <button
-                    key={c.id}
-                    className={
-                      "chat " +
-                      (chat === c.id && view === "Archive" ? "selected" : "")
-                    }
-                    onClick={() => {
-                      show("Archive");
-                      select(c.id);
-                      jump(0);
-                    }}
-                  >
-                    <Avatar c={c} />
-                    <span>
-                      <b>{c.title}</b>
-                      <small>{m ? preview(m) : "No messages"}</small>
-                    </span>
-                    <small>
-                      {c.date
-                        ? day(c.date) === day(Date.now() / 1000)
-                          ? time(c.date)
-                          : day(c.date)
-                        : ""}
-                    </small>
-                  </button>
-                );
-              })}
-            {(!q || "message examples demo".includes(q.toLowerCase())) && (
-              <ExampleRow
-                active={view === "Examples"}
-                open={() => show("Examples")}
-              />
-            )}
-            {q ? (
-              <Results
-                key={revision}
-                query={q}
-                open={(m) => {
-                  jump(m.ID);
-                  select(m.Chat);
-                  show("Archive");
-                }}
-              />
-            ) : (
-              !chats.length && (
-                <div className="empty">
-                  <Archive size={35} />
-                  <h3>No archived chats</h3>
-                  <p>Connect Telegram to back up your first conversation.</p>
-                  <button onClick={() => show("Telegram")}>
-                    <Send size={16} />
-                    Connect Telegram
-                  </button>
-                </div>
-              )
-            )}
-          </div>
-        )}
-      </aside>
-      <div
-        className={
-          "workspace " +
-          ((liveList ? !dialogs.current : view === "Archive" && !current)
-            ? "hide"
-            : "")
-        }
-      >
-        {s.wait > 0 && <Cooldown until={s.wait} />}
-        {liveList ? (
-          dialogs.current ? (
-            <LiveChat
-              key={dialogs.current.id}
-              chat={dialogs.current}
-              back={() => dialogs.select("")}
-              open={() => openChat(dialogs.current!.id)}
-              start={() => start([dialogs.current!.id])}
-              disabled={dialogs.busy}
-            />
-          ) : (
-            <div className="day">
-              Select a Telegram chat to preview messages
-            </div>
-          )
-        ) : view === "Examples" ? (
-          <ExampleChat back={back} />
-        ) : view === "Archive" ? (
-          current ? (
-            <Conversation
-              openChat={openChat}
-              key={current.id + ":" + revision}
-              chat={current}
-              target={target}
-              back={back}
-              start={(f) => start([chat], f)}
-            />
-          ) : (
-            <div className="day">Select a chat to start reading</div>
-          )
-        ) : (
-          <>
-            <header>
-              <button
-                onClick={() =>
-                  ["Storage", "Backups"].includes(view)
-                    ? show("Settings")
-                    : back()
+      <div className="importerShell">
+        <div className="importerPanel">
+          {s.wait > 0 && <Cooldown until={s.wait} />}
+          {view === "accounts" && (
+            <AccountsView
+              accounts={accounts}
+              online={online}
+              onSelect={(a) => {
+                if (a.id === profile) {
+                  setQ("");
+                  setView(online ? "chats" : "auth");
+                } else {
+                  switchProfile(a.id, a.owner ? "chats" : "auth");
                 }
-                aria-label="Back"
-              >
-                <ArrowLeft />
-              </button>
-              <b>{view}</b>
-            </header>
-            <div className="scroll">
-              {view === "People" ? (
-                <Directory key={revision} openChat={openChat} />
-              ) : view === "Telegram" ? (
-                <Telegram s={s} back={back} />
-              ) : view === "Backups" ? (
-                <Backups s={s} start={start} review={() => review(true)} />
-              ) : view === "Storage" ? (
-                <Storage />
-              ) : (
-                <Settings s={s} theme={theme} change={change}>
-                  <WallpaperPicker value={wallpaper} choose={choose} />
-                  <h3>Archive</h3>
-                  <button onClick={() => show("Storage")}>
-                    <HardDrive />
-                    Storage
+              }}
+              onAdd={() => setView("addAccount")}
+            />
+          )}
+          {view === "addAccount" && (
+            <AddAccountView onBack={() => setView("accounts")} />
+          )}
+          {view === "auth" && (
+            <>
+              {(hasAuthorized || accounts.length > 1) && (
+                <header>
+                  <button
+                    aria-label="Back to accounts"
+                    onClick={() => setView("accounts")}
+                  >
+                    <ArrowLeft />
                   </button>
-                  <button onClick={() => show("Backups")}>
-                    <CloudDownload />
-                    Backup history
-                  </button>
-                  <MTSettings />
-                </Settings>
+                  <b>Connect account</b>
+                </header>
               )}
-            </div>
-          </>
-        )}
+              <div className="importerScroll">
+                <Telegram s={s} />
+              </div>
+            </>
+          )}
+          {view === "chats" && (
+            <>
+              <header>
+                <button
+                  aria-label="Back to accounts"
+                  onClick={() => {
+                    setQ("");
+                    dialogs.choose([]);
+                    void reloadAccounts();
+                    setView("accounts");
+                  }}
+                >
+                  <ArrowLeft />
+                </button>
+                <span className="clip flex">
+                  <b>{activeAccount ? accountLabel(activeAccount) : "Chats"}</b>
+                  <small>Select chats to archive</small>
+                </span>
+                {activeJob && (
+                  <button
+                    title="Current backup"
+                    onClick={() => setView("backup")}
+                  >
+                    <CloudDownload />
+                  </button>
+                )}
+              </header>
+              <div className="search importerSearch">
+                <Search size={19} />
+                <input
+                  placeholder="Search Telegram"
+                  value={q}
+                  onChange={(e) => setQ(e.target.value)}
+                />
+              </div>
+              <DialogList
+                dialogs={dialogs}
+                q={q}
+                start={start}
+                error={s.error}
+              />
+            </>
+          )}
+          {view === "backup" && (
+            <>
+              <header>
+                <button
+                  aria-label="Back to chats"
+                  onClick={() => setView("chats")}
+                >
+                  <ArrowLeft />
+                </button>
+                <b>Backup</b>
+              </header>
+              <div className="importerScroll">
+                <Backups s={s} start={start} focus />
+              </div>
+            </>
+          )}
+        </div>
       </div>
     </>
   );
 }
+
+function AccountsView({
+  accounts,
+  online,
+  onSelect,
+  onAdd,
+}: {
+  accounts: Account[];
+  online: boolean;
+  onSelect: (a: Account) => void;
+  onAdd: () => void;
+}) {
+  return (
+    <div className="importerScroll accountPage">
+      <div className="accountHero">
+        <div className="emblem">
+          <Archive />
+        </div>
+        <h2>Archive Importer</h2>
+        <p>Select a Telegram account to archive chats.</p>
+      </div>
+      <div className="accountList">
+        {accounts.map((a) => {
+          const name = accountLabel(a);
+          const connected = a.id === profile ? online || !!a.owner : !!a.owner;
+          return (
+            <button
+              key={a.id}
+              className="accountItem"
+              onClick={() => onSelect(a)}
+            >
+              <span
+                className="avatar accountIcon"
+                style={{ backgroundColor: color(a.id) }}
+              >
+                {name ? name.slice(0, 1).toUpperCase() : <User size={22} />}
+              </span>
+              <span className="clip flex">
+                <b>{name}</b>
+                <small>
+                  {a.owner
+                    ? "Telegram ID " + a.owner
+                    : connected
+                      ? "Connected"
+                      : "Not connected"}
+                </small>
+              </span>
+              <ChevronRight size={20} className="accountChevron" />
+            </button>
+          );
+        })}
+      </div>
+      <div className="accountActions">
+        <button className="primary" onClick={onAdd}>
+          <Plus size={20} />
+          Add account
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function AddAccountView({ onBack }: { onBack: () => void }) {
+  const [busy, wait] = useState(false),
+    [error, fail] = useState("");
+  return (
+    <>
+      <header>
+        <button aria-label="Back to accounts" onClick={onBack}>
+          <ArrowLeft />
+        </button>
+        <b>Add account</b>
+      </header>
+      <div className="importerScroll">
+        <article className="card">
+          <form
+            className="credentials"
+            onSubmit={async (e) => {
+              e.preventDefault();
+              wait(true);
+              fail("");
+              try {
+                const value = new FormData(e.currentTarget).get("name");
+                const result = await api<{ id: string }>("accounts", { value });
+                switchProfile(result.id, "auth");
+              } catch (err) {
+                fail(String(err));
+              } finally {
+                wait(false);
+              }
+            }}
+          >
+            <label>
+              Local account name
+              <input
+                maxLength={80}
+                name="name"
+                placeholder="Personal, Work…"
+                autoFocus
+              />
+            </label>
+            <p>
+              Each account has its own chats, files and Telegram session.
+            </p>
+            {error && <p className="error">{error}</p>}
+            <button disabled={busy} className="primary">
+              {busy ? "Creating…" : "Continue to Telegram"}
+              <ArrowRight size={19} />
+            </button>
+          </form>
+        </article>
+      </div>
+    </>
+  );
+}
+
 document.addEventListener(
   "play",
   (event) => {
@@ -557,6 +551,7 @@ document.addEventListener(
   },
   true,
 );
+
 createRoot(document.getElementById("root")!).render(
   reader ? <Reader /> : <App />,
 );

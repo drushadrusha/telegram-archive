@@ -93,7 +93,7 @@ function ApiKeys({ saved }: { saved: () => void }) {
     </form>
   );
 }
-export function Telegram({ s, back }: { s: Status; back: () => void }) {
+export function Telegram({ s, back }: { s: Status; back?: () => void }) {
   const [saved, save] = useState(false),
     [val, set] = useState("");
   const action = (method: string) =>
@@ -118,9 +118,11 @@ export function Telegram({ s, back }: { s: Status; back: () => void }) {
           ) : (
             <ApiKeys saved={() => save(true)} />
           )}
-          <button type="button" onClick={back}>
-            Go to archive
-          </button>
+          {back && (
+            <button type="button" onClick={back}>
+              Back
+            </button>
+          )}
         </>
       ) : s.state === "wrong account" ? (
         <button onClick={() => action("logout")}>

@@ -1369,3 +1369,104 @@ audio {
 .locationLink svg {
   width: 17px;
 }
+.importerShell {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  justify-content: center;
+  width: 100%;
+  padding: 0;
+}
+.importerPanel {
+  display: flex;
+  flex-direction: column;
+  width: min(560px, 100%);
+  height: 100%;
+  background: var(--panel);
+  box-shadow: 0 4px 28px #0d1d2e1f;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+@media (min-width: 620px) {
+  .importerShell {
+    padding: 20px 12px;
+  }
+  .importerPanel {
+    border-radius: 18px;
+    border: 1px solid var(--edge);
+  }
+}
+.importerScroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+.importerScroll > article {
+  margin: 12px auto;
+  width: 100%;
+  box-shadow: none;
+  border-radius: 0;
+}
+.importerSearch {
+  margin-top: 8px;
+  flex-shrink: 0;
+}
+.accountPage {
+  display: flex;
+  flex-direction: column;
+  padding: 36px 20px 24px;
+}
+.accountHero {
+  text-align: center;
+  margin-bottom: 24px;
+}
+.accountHero h2 {
+  margin: 16px 0 6px;
+}
+.accountHero p {
+  margin: 0;
+}
+.accountList {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.accountItem {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 12px;
+  border: 1px solid var(--edge);
+  border-radius: 14px;
+  background: var(--panel);
+  color: var(--ink);
+  text-align: left;
+  font-weight: 400;
+}
+.accountItem:hover {
+  background: var(--hover);
+}
+.accountIcon {
+  width: 44px;
+  height: 44px;
+  font-size: 18px;
+}
+.accountItem b,
+.accountItem small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.accountChevron {
+  color: var(--dim);
+}
+.accountActions {
+  margin-top: auto;
+  padding-top: 20px;
+}
+.accountActions .primary {
+  margin-top: 0;
+}

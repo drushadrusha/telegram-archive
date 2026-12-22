@@ -186,6 +186,10 @@ export function DialogList({
       <div className="list">
         {rows.map((c) => {
           const checked = d.chosen.includes(c.id);
+          const toggle = () =>
+            d.choose((ids) =>
+              checked ? ids.filter((id) => id !== c.id) : [...ids, c.id],
+            );
           const Icon =
             c.backup === "Incomplete"
               ? CloudAlert
@@ -195,11 +199,9 @@ export function DialogList({
           return (
             <div
               key={c.id}
-              className={
-                "dialogRow " + (c.id === d.current?.id ? "selected" : "")
-              }
+              className={"dialogRow " + (checked ? "selected" : "")}
             >
-              <button className="chat" onClick={() => d.select(c.id)}>
+              <button className="chat" onClick={toggle}>
                 <Photo c={c} key={c.photo || c.id} />
                 <span>
                   <b>{c.title}</b>
@@ -236,11 +238,7 @@ export function DialogList({
                 className="pickChat"
                 aria-label={"Select " + c.title + " for backup"}
                 aria-pressed={checked}
-                onClick={() =>
-                  d.choose((ids) =>
-                    checked ? ids.filter((id) => id !== c.id) : [...ids, c.id],
-                  )
-                }
+                onClick={toggle}
               >
                 <span className={"checkbox " + (checked ? "yes" : "")}>
                   {checked && <Check />}
