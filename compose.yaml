@@ -17,20 +17,6 @@ services:
     security_opt: [no-new-privileges:true]
     cap_drop: [ALL]
 
-  reader:
-    profiles: ["reader"]
-    build: .
-    command: ["--reader", "archive:17300"]
-    environment:
-      READER_DOCKER: "1"
-    ports:
-      - "127.0.0.1:8090:8090"
-    read_only: true
-    logging:
-      driver: none
-    security_opt: [no-new-privileges:true]
-    cap_drop: [ALL]
-
   webk:
     restart: unless-stopped
     profiles: ["webk"]

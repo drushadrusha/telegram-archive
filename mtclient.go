@@ -285,8 +285,6 @@ func readerAPI(w http.ResponseWriter, r *http.Request) {
 	var data any
 	var err error
 	switch path {
-	case "tl/dialogs", "tl/page", "tl/users", "tl/emoji":
-		data, err = client.webRPC(r, path)
 	case "self":
 		data = M{"id": strconv.FormatInt(client.self, 10)}
 	case "dialogs":

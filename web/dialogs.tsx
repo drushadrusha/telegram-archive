@@ -14,7 +14,7 @@ import {
   ArrowRight,
 } from "lucide-react";
 import { api, day, time, warn, type Status, type Chat, type Msg } from "./api";
-import { Avatar, Bubble } from "./archive";
+import { Avatar, Bubble } from "./bubble";
 
 export function useDialogs(s: Status, active: boolean) {
   const [items, set] = useState<Chat[]>([]),

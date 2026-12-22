@@ -1,6 +1,5 @@
 import { StoryArchivePanel } from "./stories";
-import { Reader } from "./reader";
-import { reader, profile, base, api, warn, color, type Status } from "./api";
+import { profile, base, api, warn, color, type Status } from "./api";
 import { Loading } from "./loading";
 import { useDialogs, DialogList, LiveChat } from "./dialogs";
 import { Telegram, Backups, Cooldown } from "./backup";
@@ -609,6 +608,4 @@ document.addEventListener(
   true,
 );
 
-createRoot(document.getElementById("root")!).render(
-  reader ? <Reader /> : <App />,
-);
+createRoot(document.getElementById("root")!).render(<App />);
