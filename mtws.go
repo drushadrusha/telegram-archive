@@ -620,7 +620,9 @@ func (w *wsArchiveRPC) OnMessage(s *tgtest.Server, r *tgtest.Request) (err error
 	case tg.StoriesGetAllReadPeerStoriesRequestTypeID:
 		result = &tg.Updates{Date: now, Seq: 1}
 	case tg.MessagesGetStickerSetRequestTypeID:
-		return tgerr.New(400, "STICKERSET_INVALID")
+		result = &tg.MessagesStickerSet{
+			Set: tg.StickerSet{Title: "Empty", ShortName: "empty"},
+		}
 	case tg.AccountUpdateStatusRequestTypeID:
 		result = &tg.BoolTrue{}
 	case 0xe09d5faf: // account.getSavedMusicIds
