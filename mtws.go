@@ -90,6 +90,39 @@ func (a *archiveRPC) archivedContacts() *tg.ContactsContacts {
 	return out
 }
 
+type legacyPeerDialogs struct {
+	v *tg.MessagesPeerDialogs
+}
+
+func (d legacyPeerDialogs) Encode(b *bin.Buffer) error {
+	b.PutID(0x3371c354) // messages.peerDialogs layer 233
+	b.PutVectorHeader(len(d.v.Dialogs))
+	for _, item := range d.v.Dialogs {
+		if err := item.Encode(b); err != nil {
+			return err
+		}
+	}
+	b.PutVectorHeader(len(d.v.Messages))
+	for _, item := range d.v.Messages {
+		if err := item.Encode(b); err != nil {
+			return err
+		}
+	}
+	b.PutVectorHeader(len(d.v.Chats))
+	for _, item := range d.v.Chats {
+		if err := item.Encode(b); err != nil {
+			return err
+		}
+	}
+	b.PutVectorHeader(len(d.v.Users))
+	for _, item := range d.v.Users {
+		if err := item.Encode(b); err != nil {
+			return err
+		}
+	}
+	return d.v.State.Encode(b)
+}
+
 func (w *wsArchiveRPC) clientLayer(keyID [8]byte) int {
 	if v, ok := w.layers.Load(keyID); ok {
 		return v.(int)
@@ -522,8 +555,18 @@ func (w *wsArchiveRPC) OnMessage(s *tgtest.Server, r *tgtest.Request) (err error
 		result = &tg.MessagesMessages{}
 	case tg.MessagesGetDialogFiltersRequestTypeID:
 		return s.SendResult(r, &tg.MessagesDialogFilters{})
-	case tg.MessagesGetPinnedDialogsRequestTypeID:
-		result = &tg.MessagesPeerDialogs{State: tg.UpdatesState{Date: now, Pts: 1, Qts: 1, Seq: 1}}
+	case tg.MessagesGetPinnedDialogsRequestTypeID, tg.MessagesGetPeerDialogsRequestTypeID:
+		pd := &tg.MessagesPeerDialogs{State: tg.UpdatesState{Date: now, Pts: 1, Qts: 1, Seq: 1}}
+		if l := w.clientLayer(r.Session.AuthKey.ID); l > 0 && l < 237 {
+			return s.SendResult(r, legacyPeerDialogs{pd})
+		}
+		result = pd
+	case tg.LangpackGetLangPackRequestTypeID:
+		var q tg.LangpackGetLangPackRequest
+		_ = q.Decode(r.Buf)
+		result = &tg.LangPackDifference{LangCode: q.LangCode, FromVersion: 0, Version: 0}
+	case tg.HelpGetCountriesListRequestTypeID:
+		result = &tg.HelpCountriesList{}
 	case tg.ContactsGetContactsRequestTypeID:
 		result = a.archivedContacts()
 	case tg.AccountGetThemesRequestTypeID:
@@ -546,10 +589,6 @@ func (w *wsArchiveRPC) OnMessage(s *tgtest.Server, r *tgtest.Request) (err error
 		result = &tg.MessagesAvailableReactions{}
 	case tg.MessagesGetTopReactionsRequestTypeID:
 		result = &tg.MessagesReactions{}
-	case tg.MessagesGetPeerDialogsRequestTypeID:
-		result = &tg.MessagesPeerDialogs{
-			State: tg.UpdatesState{Date: now, Pts: 1, Qts: 1, Seq: 1},
-		}
 	case tg.LangpackGetDifferenceRequestTypeID:
 		var q tg.LangpackGetDifferenceRequest
 		_ = q.Decode(r.Buf)
