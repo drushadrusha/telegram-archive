@@ -38,6 +38,7 @@ func TestArchiveWebSocketMTProto(t *testing.T) {
 	check(os.Rename("original", object(hash)))
 	run("insert into files(key,kind,size,hash) values('d777','Videos',?,?)", len(data), hash)
 	run("insert into refs values('g11',9,'d777')")
+	run("insert into transcripts(hash,state,text) values(?,'done','Hello from whisper')", hash)
 	m := Message{Chat: "g11", ID: 9, Date: 120, Sender: "u14", Text: "Hello WS", Assets: []Asset{{Key: "d777", Name: "Clip.mp4", Kind: "Videos", Size: int64(len(data)), Mime: "video/mp4"}}}
 	run("insert into messages(chat,id,date,body,text)values('g11',9,120,?,'Hello WS')", js(m))
 
@@ -79,9 +80,15 @@ func TestArchiveWebSocketMTProto(t *testing.T) {
 			return err
 		}
 		t.Log("AuthImportLoginToken ok")
-		if _, ok := login.(*tg.AuthLoginTokenSuccess); !ok {
+		okLogin, ok := login.(*tg.AuthLoginTokenSuccess)
+		if !ok {
 			t.Fatalf("unexpected login result: %T", login)
 		}
+		authUser, ok := okLogin.Authorization.(*tg.AuthAuthorization).User.(*tg.User)
+		if !ok || !authUser.Premium {
+			t.Fatalf("expected archive owner to have Premium=true, got %#v", okLogin.Authorization)
+		}
+		t.Log("AuthImportLoginToken ok (Premium=true)")
 		// One-time token must be consumed.
 		if _, ok := g.redeem(profile.Token); ok {
 			t.Fatal("login token reused")
@@ -148,6 +155,22 @@ func TestArchiveWebSocketMTProto(t *testing.T) {
 			t.Fatalf("downloaded bytes mismatch: got %d want %d", got.Len(), len(data))
 		}
 		t.Log("UploadGetFile ok")
+		tr, err := api.MessagesTranscribeAudio(ctx, &tg.MessagesTranscribeAudioRequest{
+			Peer:  &tg.InputPeerChat{ChatID: 11},
+			MsgID: 9,
+		})
+		if err != nil || tr.Pending || tr.Text != "Hello from whisper" {
+			t.Fatalf("unexpected transcribeAudio result: %#v err=%v", tr, err)
+		}
+		if _, err := api.MessagesRateTranscribedAudio(ctx, &tg.MessagesRateTranscribedAudioRequest{
+			Peer:            &tg.InputPeerChat{ChatID: 11},
+			MsgID:           9,
+			TranscriptionID: tr.TranscriptionID,
+			Good:            true,
+		}); err != nil {
+			t.Fatalf("rateTranscribedAudio: %v", err)
+		}
+		t.Log("MessagesTranscribeAudio ok")
 		// Write RPC must be rejected.
 		if _, err := api.MessagesSendMessage(ctx, &tg.MessagesSendMessageRequest{
 			Peer:     &tg.InputPeerChat{ChatID: 11},

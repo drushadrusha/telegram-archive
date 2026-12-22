@@ -415,6 +415,76 @@ func (w *wsArchiveRPC) OnMessage(s *tgtest.Server, r *tgtest.Request) (err error
 		result = &tg.PeerNotifySettings{}
 	case tg.MessagesReceivedMessagesRequestTypeID:
 		return s.SendVector(r)
+	case tg.MessagesRateTranscribedAudioRequestTypeID:
+		result = &tg.BoolTrue{}
+	case tg.MessagesTranscribeAudioRequestTypeID:
+		var q tg.MessagesTranscribeAudioRequest
+		if q.Decode(r.Buf) != nil {
+			return tgerr.New(400, "BAD_REQUEST")
+		}
+		chat := a.peerKey(q.Peer)
+		if chat == "" {
+			return tgerr.New(400, "PEER_ID_INVALID")
+		}
+		var key, hash string
+		err := a.archive.QueryRow(`select f.key, f.hash from refs r join files f on f.key=r.key
+ where r.chat=? and r.id=? and f.kind in ('Voice','Video messages','Music','Videos') and f.hash!='' limit 1`, chat, q.MsgID).Scan(&key, &hash)
+		if err != nil || key == "" || len(hash) != 64 {
+			return tgerr.New(400, "MSG_VOICE_MISSING")
+		}
+		var state, text string
+		_ = a.archive.QueryRow("select state, text from transcripts where hash=?", hash).Scan(&state, &text)
+		txID := int64(q.MsgID)<<32 | int64(hash[0])
+		if state == "done" {
+			return s.SendResult(r, &tg.MessagesTranscribedAudio{
+				TranscriptionID: txID,
+				Text:            text,
+			})
+		}
+		if a.access.account != "main" {
+			return tgerr.New(400, "TRANSCRIPTION_FAILED")
+		}
+		speech(key, true)
+		if err := s.SendResult(r, &tg.MessagesTranscribedAudio{
+			Pending:         true,
+			TranscriptionID: txID,
+			Text:            "",
+		}); err != nil {
+			return err
+		}
+		// Push updateTranscribedAudio over the encrypted MTProto WebSocket once local whisper.cpp finishes.
+		go func(ctx context.Context, session tgtest.Session, peer tg.PeerClass, msgID int, txID int64, hash string) {
+			ticker := time.NewTicker(500 * time.Millisecond)
+			defer ticker.Stop()
+			deadline := time.NewTimer(30 * time.Minute)
+			defer deadline.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-deadline.C:
+					return
+				case <-ticker.C:
+					var st, txt string
+					if db.QueryRow("select state, text from transcripts where hash=?", hash).Scan(&st, &txt) != nil {
+						continue
+					}
+					if st == "done" || st == "failed" {
+						_ = s.Send(ctx, session, tgtest.MessageFromServer, &tg.UpdateShort{
+							Update: &tg.UpdateTranscribedAudio{
+								Peer:            peer,
+								MsgID:           msgID,
+								TranscriptionID: txID,
+								Text:            txt,
+							},
+							Date: int(time.Now().Unix()),
+						})
+						return
+					}
+				}
+			}
+		}(r.RequestCtx, r.Session, wirePeer(chat), q.MsgID, txID, hash)
+		return nil
 	case tg.UsersGetFullUserRequestTypeID:
 		var q tg.UsersGetFullUserRequest
 		if q.Decode(r.Buf) != nil {
