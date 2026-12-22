@@ -20,12 +20,31 @@ declare global {
 
 const RECONNECT_KEY = "archive_mtproto_reconnect";
 const SESSION_KEY = "archive_mtproto_session";
+const ACTIVE_PROFILE_KEY = "archive_active_profile";
 
-async function requestTicket(): Promise<ArchiveTicket | null> {
+type ArchiveAccount = {
+  id: string;
+  label?: string;
+  display?: string;
+  owner?: string;
+};
+
+async function fetchAccounts(): Promise<ArchiveAccount[]> {
+  try {
+    const res = await fetch("/api/accounts", { credentials: "same-origin" });
+    if (!res.ok) return [];
+    const data = await res.json();
+    return Array.isArray(data) ? data : [];
+  } catch {
+    return [];
+  }
+}
+
+async function requestTicket(account = "main"): Promise<ArchiveTicket | null> {
   const res = await fetch("/api/mtproto/ticket", {
     method: "POST",
     headers: { "Content-Type": "application/json", "X-Archive": "1" },
-    body: JSON.stringify({ account: "main" }),
+    body: JSON.stringify({ account }),
   });
   if (res.status === 401) return null;
   if (!res.ok) throw Error((await res.text()).trim() || "Could not connect to archive.");
@@ -100,6 +119,7 @@ async function start() {
   const launch = new URLSearchParams(location.search).has("launch");
   history.replaceState(null, "", "/");
 
+  let activeProfile = sessionStorage.getItem(ACTIVE_PROFILE_KEY) || "main";
   let ticket: ArchiveTicket | undefined;
   let freshAuth = false;
   if (launch) {
@@ -153,9 +173,9 @@ async function start() {
       }
     }
     if (!canReuse) {
-      // Direct visit to http://127.0.0.1:8091/: auto-connect if already unlocked,
+      // Direct visit to http://127.0.0.1:8080/: auto-connect if already unlocked,
       // otherwise show an inline archive password prompt.
-      const direct = await requestTicket();
+      const direct = await requestTicket(activeProfile);
       ticket = direct ?? (await promptUnlock());
       freshAuth = true;
     }
@@ -166,6 +186,7 @@ async function start() {
       throw Error("Invalid archive MTProto ticket.");
     }
     sessionStorage.clear();
+    sessionStorage.setItem(ACTIVE_PROFILE_KEY, activeProfile);
     sessionStorage.setItem(
       RECONNECT_KEY,
       JSON.stringify({
@@ -234,7 +255,66 @@ async function start() {
     .archive-session{flex:none;width:36px;height:36px;display:grid;place-items:center;color:var(--secondary-text-color,#777);background:none;border-radius:50%;cursor:pointer}
     .archive-session:hover{background:var(--light-secondary-text-color,#eee)}
     #column-left .input-search{min-width:0}
+    .archive-acc-avatar{width:24px;height:24px;border-radius:50%;display:grid;place-items:center;font-size:12px;font-weight:600;color:#fff;margin-inline-end:14px;flex:none}
+    .archive-acc-item{display:flex;align-items:center}
+    .archive-acc-check{margin-inline-start:auto;color:var(--primary-color,#3390ec);font-weight:700}
+    .archive-acc-sep{height:1px;background:var(--border-color,rgba(0,0,0,.08));margin:4px 0}
   `;
+  const accountColors = ["#3390ec", "#2ecc71", "#e67e22", "#9b59b6", "#e74c3c", "#1abc9c"];
+  const accountLabel = (a: ArchiveAccount) =>
+    a.label || a.display || (a.id === "main" ? "Main account" : a.id);
+  const setupAccountSwitcher = async () => {
+    const accounts = await fetchAccounts();
+    if (accounts.length < 2) return;
+    const injectIntoMenu = (menu: Element) => {
+      if (menu.querySelector(".archive-acc-item")) return;
+      const firstItem = menu.firstElementChild;
+      if (!firstItem) return;
+      const frag = document.createDocumentFragment();
+      accounts.forEach((acc, idx) => {
+        const name = accountLabel(acc);
+        const btn = document.createElement("div");
+        btn.className = "btn-menu-item rp-overflow archive-acc-item";
+        btn.setAttribute("role", "menuitem");
+        const av = document.createElement("span");
+        av.className = "archive-acc-avatar";
+        av.style.background = accountColors[idx % accountColors.length];
+        av.textContent = name.slice(0, 1).toUpperCase();
+        const label = document.createElement("span");
+        label.className = "btn-menu-item-text";
+        label.textContent = name;
+        btn.append(av, label);
+        if (acc.id === activeProfile) {
+          const check = document.createElement("span");
+          check.className = "archive-acc-check";
+          check.textContent = "✓";
+          btn.append(check);
+        }
+        btn.onclick = (e) => {
+          e.stopPropagation();
+          if (acc.id === activeProfile) return;
+          sessionStorage.setItem(ACTIVE_PROFILE_KEY, acc.id);
+          sessionStorage.removeItem(RECONNECT_KEY);
+          sessionStorage.removeItem(SESSION_KEY);
+          location.replace("/");
+        };
+        frag.append(btn);
+      });
+      const sep = document.createElement("div");
+      sep.className = "archive-acc-sep";
+      frag.append(sep);
+      menu.insertBefore(frag, firstItem);
+    };
+    const observer = new MutationObserver(() => {
+      document.querySelectorAll("#column-left .btn-menu.active, .btn-menu-toggle .btn-menu").forEach((menu) => {
+        if (menu.textContent?.includes("Settings") || menu.textContent?.includes("Настройки")) {
+          injectIntoMenu(menu);
+        }
+      });
+    });
+    observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["class"] });
+  };
+  void setupAccountSwitcher();
   const syncSavedChat = () => {
     const peerEl = document.querySelector(".chat.active .topbar [data-peer-id]");
     document.body.classList.toggle(
