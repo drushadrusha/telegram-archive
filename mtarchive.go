@@ -67,7 +67,7 @@ func (a *archiveRPC) user(id int64) *tg.User {
 	}
 	a.cache.mu.RUnlock()
 	key := fmt.Sprint("u", id)
-	u := &tg.User{ID: id, Self: id == a.self, Premium: id == a.self, AccessHash: id}
+	u := &tg.User{ID: id, Self: id == a.self, Premium: id == a.self, Contact: id != a.self && id != archiveBotID, AccessHash: id}
 	_ = a.archive.QueryRow(`select coalesce((select name from aliases where peer=?1),
  (select title from chats where archived=1 and id=?1),
  (select name from roster join chats on chats.id=roster.chat where archived=1 and roster.peer=?1 limit 1), ''),
