@@ -170,6 +170,12 @@ func defaultArchiveThemes() []tg.Theme {
 			ID: 2, Default: true, ForChat: true, Slug: "day", Title: "Day", Emoticon: "☀️",
 			Settings: []tg.ThemeSettings{
 				{
+					BaseTheme:     &tg.BaseThemeClassic{},
+					AccentColor:   0x3390ec,
+					MessageColors: []int{0xeeffde},
+					Wallpaper:     grad(0xdcebf7, 0x9ec5e5, 0xc3ddf0, 0x8ab8dc),
+				},
+				{
 					BaseTheme:     &tg.BaseThemeDay{},
 					AccentColor:   0x3390ec,
 					MessageColors: []int{0xeeffde},
@@ -180,6 +186,12 @@ func defaultArchiveThemes() []tg.Theme {
 		{
 			ID: 3, Default: true, ForChat: true, Slug: "night", Title: "Night", Emoticon: "🌙",
 			Settings: []tg.ThemeSettings{
+				{
+					BaseTheme:     &tg.BaseThemeClassic{},
+					AccentColor:   0x6c5ce7,
+					MessageColors: []int{0xe8e4fc},
+					Wallpaper:     grad(0x2c2e43, 0x4b4e6d, 0x3b3d58, 0x222436),
+				},
 				{
 					BaseTheme:     &tg.BaseThemeNight{},
 					AccentColor:   0x8774e1,
@@ -192,6 +204,12 @@ func defaultArchiveThemes() []tg.Theme {
 			ID: 4, Default: true, ForChat: true, Slug: "tinted", Title: "Tinted", Emoticon: "💎",
 			Settings: []tg.ThemeSettings{
 				{
+					BaseTheme:     &tg.BaseThemeClassic{},
+					AccentColor:   0x3e88c7,
+					MessageColors: []int{0xdceefb},
+					Wallpaper:     grad(0x2a4563, 0x486d94, 0x38597c, 0x1f354d),
+				},
+				{
 					BaseTheme:     &tg.BaseThemeTinted{},
 					AccentColor:   0x6ab3f3,
 					MessageColors: []int{0x2b5278},
@@ -203,16 +221,34 @@ func defaultArchiveThemes() []tg.Theme {
 			ID: 5, Default: true, ForChat: true, Slug: "arctic", Title: "Arctic", Emoticon: "❄️",
 			Settings: []tg.ThemeSettings{
 				{
-					BaseTheme:     &tg.BaseThemeArctic{},
+					BaseTheme:     &tg.BaseThemeClassic{},
 					AccentColor:   0x2196f3,
 					MessageColors: []int{0xe3f2fd},
 					Wallpaper:     grad(0xe8f4f8, 0xbfe0ec, 0xd4eaf2, 0xa8d5e5),
+				},
+				{
+					BaseTheme:     &tg.BaseThemeDay{},
+					AccentColor:   0x2196f3,
+					MessageColors: []int{0xe3f2fd},
+					Wallpaper:     grad(0xe8f4f8, 0xbfe0ec, 0xd4eaf2, 0xa8d5e5),
+				},
+				{
+					BaseTheme:     &tg.BaseThemeNight{},
+					AccentColor:   0x64b5f6,
+					MessageColors: []int{0x1e3a52},
+					Wallpaper:     grad(0x10202e, 0x1c3448, 0x162a3b, 0x0c1824),
 				},
 			},
 		},
 		{
 			ID: 6, Default: true, ForChat: true, Slug: "rose", Title: "Rose", Emoticon: "🌸",
 			Settings: []tg.ThemeSettings{
+				{
+					BaseTheme:     &tg.BaseThemeClassic{},
+					AccentColor:   0xd84b84,
+					MessageColors: []int{0xfce4ec},
+					Wallpaper:     grad(0xf8dce6, 0xe8b4c8, 0xf2cad8, 0xdca0b8),
+				},
 				{
 					BaseTheme:     &tg.BaseThemeDay{},
 					AccentColor:   0xd84b84,
@@ -1008,10 +1044,10 @@ func (w *wsArchiveRPC) OnMessage(s *tgtest.Server, r *tgtest.Request) (err error
 	case tg.AccountGetThemesRequestTypeID:
 		var q tg.AccountGetThemesRequest
 		_ = q.Decode(r.Buf)
-		if q.Hash == 1 {
+		if q.Hash == 2 {
 			result = &tg.AccountThemesNotModified{}
 		} else {
-			result = &tg.AccountThemes{Hash: 1, Themes: defaultArchiveThemes()}
+			result = &tg.AccountThemes{Hash: 2, Themes: defaultArchiveThemes()}
 		}
 	case tg.AccountGetAuthorizationsRequestTypeID:
 		result = &tg.AccountAuthorizations{}
