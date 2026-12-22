@@ -17,7 +17,15 @@ import (
 
 // The wire view uses original IDs, local titles and a single local DC.
 // Never return the archive's Telegram access hashes or remote file references.
+const (
+	importedSavedID  int64 = 777000102
+	importedSavedKey       = "saved_import"
+)
+
 func wirePeer(key string) tg.PeerClass {
+	if key == importedSavedKey {
+		return &tg.PeerUser{UserID: importedSavedID}
+	}
 	if len(key) < 2 {
 		return nil
 	}
@@ -48,6 +56,9 @@ func (a *archiveRPC) peerKey(p tg.InputPeerClass) string {
 	case *tg.InputPeerSelf:
 		return fmt.Sprint("u", a.self)
 	case *tg.InputPeerUser:
+		if v.UserID == importedSavedID {
+			return importedSavedKey
+		}
 		return fmt.Sprint("u", v.UserID)
 	case *tg.InputPeerChat:
 		return fmt.Sprint("g", v.ChatID)
@@ -57,6 +68,14 @@ func (a *archiveRPC) peerKey(p tg.InputPeerClass) string {
 	return ""
 }
 func (a *archiveRPC) user(id int64) *tg.User {
+	if id == importedSavedID {
+		return &tg.User{
+			ID:         importedSavedID,
+			AccessHash: importedSavedID,
+			FirstName:  "Imported Saved Messages",
+			Username:   "imported_saved",
+		}
+	}
 	a.cache.mu.RLock()
 	if time.Now().Before(a.cache.expires) {
 		if u, ok := a.cache.users[id]; ok {

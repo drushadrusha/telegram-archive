@@ -186,11 +186,13 @@ async function start() {
 
   localStorage.clear();
   if (freshAuth) {
+    // Keep tweb-common across archive restarts so language, folders layout
+    // (tabsInSidebar), color theme and wallpaper preferences persist.
     const clearDBs = (async () => {
       const dbs = (await indexedDB.databases?.().catch(() => [])) || [];
       await Promise.allSettled(
         dbs
-          .filter((db) => db.name)
+          .filter((db) => db.name && db.name !== "tweb-common")
           .map(
             (db) =>
               new Promise<void>((resolve) => {

@@ -424,18 +424,18 @@ func loadDialogs(ctx context.Context, c *telegram.Client) error {
 			switch p := d.Peer.(type) {
 			case *tg.InputPeerUser:
 				if u, ok := d.Entities.User(p.UserID); ok {
-					title := name(u)
 					if u.Self {
-						title = "Saved Messages"
+						save(importedSavedKey, "Imported Saved Messages", "Private", &tg.InputPeerSelf{}, u)
+					} else {
+						save(fmt.Sprint("u", u.ID), name(u), "Private", p, u)
 					}
-					save(fmt.Sprint("u", u.ID), title, "Private", p, u)
 				}
 			case *tg.InputPeerSelf:
 				u, e := c.Self(ctx)
 				if e != nil {
 					return e
 				}
-				save("u"+get("owner"), "Saved Messages", "Private", p, u)
+				save(importedSavedKey, "Imported Saved Messages", "Private", p, u)
 			case *tg.InputPeerChat:
 				if g, ok := d.Entities.Chat(p.ChatID); ok {
 					save(fmt.Sprint("g", g.ID), g.Title, "Group", p, g)
