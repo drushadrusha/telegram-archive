@@ -1,15 +1,28 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"fmt"
+	"io"
+	"mime/multipart"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
 )
+
+func whisperEndpoint() string {
+	return strings.TrimSpace(os.Getenv("WHISPER_URL"))
+}
+
+func whisperEnabled() bool {
+	return whisperEndpoint() != ""
+}
 
 const speechSchema = `BEGIN;
 CREATE TABLE transcripts(hash TEXT PRIMARY KEY,state TEXT NOT NULL,text TEXT NOT NULL DEFAULT '');
@@ -55,7 +68,7 @@ func speech(key string, enqueue bool) M {
 	if len(hash) != 64 {
 		return M{"state": "missing"}
 	}
-	if enqueue {
+	if enqueue && whisperEnabled() {
 		run(`insert into transcripts(hash,state) values(?,'queued') on conflict(hash) do update set state='queued' where state='failed'`, hash)
 		select {
 		case speechWake <- struct{}{}:
@@ -65,10 +78,16 @@ func speech(key string, enqueue bool) M {
 	if res := rows("select state,text from transcripts where hash=?", hash); len(res) > 0 {
 		return res[0]
 	}
+	if !whisperEnabled() {
+		return M{"state": "disabled"}
+	}
 	return M{"state": "ready"}
 }
 
 func speechWorker() {
+	if !whisperEnabled() {
+		return
+	}
 	// Only the single worker owns these scratch directories.
 	dirs, _ := filepath.Glob("media/temporary/speech-*/audio.wav")
 	for _, path := range dirs {
@@ -119,12 +138,58 @@ func recognize(path string) string {
 	if info, err := os.Stat(base + ".wav"); err != nil || info.Size() >= budget {
 		return ""
 	}
-	if exec.CommandContext(ctx, "whisper-cli", "-m", "whisper/model.bin", "-f", base+".wav", "-l", "auto", "-otxt", "-of", base, "-nt", "-t", "2", "-np").Run() != nil {
+	return transcribeViaHTTP(ctx, base+".wav")
+}
+
+func transcribeViaHTTP(ctx context.Context, wavPath string) string {
+	endpoint := whisperEndpoint()
+	if endpoint == "" {
 		return ""
 	}
-	data, err := os.ReadFile(base + ".txt")
+	wavFile, err := os.Open(wavPath)
 	if err != nil {
 		return ""
+	}
+	defer wavFile.Close()
+
+	var body bytes.Buffer
+	writer := multipart.NewWriter(&body)
+	part, err := writer.CreateFormFile("file", filepath.Base(wavPath))
+	if err != nil {
+		return ""
+	}
+	if _, err := io.Copy(part, wavFile); err != nil {
+		return ""
+	}
+	_ = writer.WriteField("response_format", "json")
+	_ = writer.WriteField("language", "auto")
+	if err := writer.Close(); err != nil {
+		return ""
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, &body)
+	if err != nil {
+		return ""
+	}
+	req.Header.Set("Content-Type", writer.FormDataContentType())
+	client := &http.Client{Timeout: 30 * time.Minute}
+	resp, err := client.Do(req)
+	if err != nil {
+		return ""
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return ""
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if err != nil {
+		return ""
+	}
+	var parsed struct {
+		Text string `json:"text"`
+	}
+	if json.Unmarshal(data, &parsed) == nil && strings.TrimSpace(parsed.Text) != "" {
+		return strings.TrimSpace(parsed.Text)
 	}
 	return strings.TrimSpace(string(data))
 }

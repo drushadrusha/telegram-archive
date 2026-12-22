@@ -10,10 +10,30 @@ services:
       TG_API_ID: ${TG_API_ID:-}
       TG_API_HASH: ${TG_API_HASH:-}
       SECURE_COOKIE: ${SECURE_COOKIE:-false}
+      WHISPER_URL: ${WHISPER_URL:-}
     volumes:
       - ./secrets:/run/secrets
       - ${ARCHIVE_DATA:-./data}:/app/data
       - ${ARCHIVE_MEDIA:-./media}:/app/media
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+
+  whisper:
+    profiles: ["whisper"]
+    image: ghcr.io/ggml-org/whisper.cpp:main
+    restart: unless-stopped
+    command:
+      - whisper-server
+      - -m
+      - /models/${WHISPER_MODEL:-ggml-small-q5_1.bin}
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8080"
+      - -l
+      - auto
+    volumes:
+      - ${WHISPER_MODELS:-./data/whisper}:/models:ro
     security_opt: [no-new-privileges:true]
     cap_drop: [ALL]
 
