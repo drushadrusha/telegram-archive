@@ -20,11 +20,87 @@ declare global {
 const RECONNECT_KEY = "archive_mtproto_reconnect";
 const SESSION_KEY = "archive_mtproto_session";
 
+async function requestTicket(): Promise<ArchiveTicket | null> {
+  const res = await fetch("/api/mtproto/ticket", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Archive": "1" },
+    body: JSON.stringify({ account: "main" }),
+  });
+  if (res.status === 401) return null;
+  if (!res.ok) throw Error((await res.text()).trim() || "Could not connect to archive.");
+  return res.json();
+}
+
+function promptUnlock(): Promise<ArchiveTicket> {
+  return new Promise((resolve, reject) => {
+    const dark = window.matchMedia?.("(prefers-color-scheme: dark)").matches;
+    document.title = "Unlock Local Archive";
+    document.body.innerHTML = "";
+    const wrap = document.createElement("div");
+    wrap.style.cssText = `
+      min-height:100vh;display:grid;place-items:center;padding:24px;box-sizing:border-box;
+      font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
+      background:${dark ? "#181818" : "#f4f4f5"};color:${dark ? "#f5f5f5" : "#111"};
+    `;
+    const form = document.createElement("form");
+    form.style.cssText = `
+      width:100%;max-width:340px;padding:28px 24px;border-radius:16px;
+      background:${dark ? "#212121" : "#fff"};
+      box-shadow:0 8px 32px rgba(0,0,0,${dark ? "0.4" : "0.08"});
+      display:flex;flex-direction:column;gap:14px;box-sizing:border-box;
+    `;
+    form.innerHTML = `
+      <div style="text-align:center">
+        <div style="font-size:20px;font-weight:600;margin-bottom:6px">Local Archive</div>
+        <div style="font-size:13px;opacity:.65">Enter your archive password to open Telegram Web</div>
+      </div>
+      <input name="password" type="password" placeholder="Archive password" autofocus required
+        style="padding:11px 13px;border-radius:10px;font-size:15px;outline:none;
+        border:1px solid ${dark ? "#3a3a3a" : "#d9d9de"};
+        background:${dark ? "#181818" : "#fafafa"};color:inherit;" />
+      <div data-err style="color:#e53935;font-size:13px;min-height:16px;display:none"></div>
+      <button type="submit"
+        style="padding:11px 14px;border:0;border-radius:10px;font-size:15px;font-weight:600;
+        background:#2196ed;color:#fff;cursor:pointer;">Unlock &amp; Open</button>
+    `;
+    const errEl = form.querySelector<HTMLDivElement>("[data-err]")!;
+    const btn = form.querySelector<HTMLButtonElement>("button")!;
+    const input = form.querySelector<HTMLInputElement>("input")!;
+    form.onsubmit = async (e) => {
+      e.preventDefault();
+      btn.disabled = true;
+      errEl.style.display = "none";
+      try {
+        const login = await fetch("/api/auth/login", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-Archive": "1" },
+          body: JSON.stringify({ password: input.value, value: "" }),
+        });
+        if (!login.ok) {
+          throw Error((await login.text()).trim() || "Wrong password.");
+        }
+        const ticket = await requestTicket();
+        if (!ticket) throw Error("Could not create MTProto session.");
+        document.body.innerHTML = "";
+        resolve(ticket);
+      } catch (err) {
+        errEl.textContent = err instanceof Error ? err.message : String(err);
+        errEl.style.display = "block";
+        btn.disabled = false;
+      }
+    };
+    wrap.append(form);
+    document.body.append(wrap);
+    input.focus();
+  });
+}
+
 async function start() {
   const launch = new URLSearchParams(location.search).has("launch");
   history.replaceState(null, "", "/");
 
   let ticket: ArchiveTicket | undefined;
+  let freshAuth = false;
   if (launch) {
     document.title = "Connecting to local MTProto server…";
     const opener = window.opener;
@@ -51,7 +127,25 @@ async function start() {
       opener.postMessage("webk-ready", "*");
     });
     window.opener = null;
+    freshAuth = true;
+  } else {
+    // Allow seamless F5 reload within the same tab using the active MTProto authKey.
+    const savedMeta = sessionStorage.getItem(RECONNECT_KEY);
+    const savedSession = sessionStorage.getItem(SESSION_KEY);
+    if (savedMeta && savedSession) {
+      ticket = JSON.parse(savedMeta) as ArchiveTicket;
+      globalThis.__ARCHIVE_SESSION__ = JSON.parse(savedSession);
+      globalThis.__ARCHIVE_AUTH_DONE__ = true;
+    } else {
+      // Direct visit to http://127.0.0.1:8091/: auto-connect if already unlocked,
+      // otherwise show an inline archive password prompt.
+      const direct = await requestTicket();
+      ticket = direct ?? (await promptUnlock());
+      freshAuth = true;
+    }
+  }
 
+  if (freshAuth) {
     if (!ticket?.publicKey || !ticket?.token || !ticket?.wsUrl) {
       throw Error("Invalid archive MTProto ticket.");
     }
@@ -71,22 +165,10 @@ async function start() {
       dcId: ticket.dc,
       userId: Number(ticket.userId || 999999999999),
     };
-  } else {
-    // Allow seamless F5 reload within the same tab using the active MTProto authKey.
-    const savedMeta = sessionStorage.getItem(RECONNECT_KEY);
-    const savedSession = sessionStorage.getItem(SESSION_KEY);
-    if (!savedMeta || !savedSession) {
-      document.body.innerText =
-        "Open in Telegram Web (experimental) is available in Archive Settings.";
-      return;
-    }
-    ticket = JSON.parse(savedMeta) as ArchiveTicket;
-    globalThis.__ARCHIVE_SESSION__ = JSON.parse(savedSession);
-    globalThis.__ARCHIVE_AUTH_DONE__ = true;
   }
 
   localStorage.clear();
-  if (launch) {
+  if (freshAuth) {
     const clearDBs = (async () => {
       const dbs = (await indexedDB.databases?.().catch(() => [])) || [];
       await Promise.allSettled(

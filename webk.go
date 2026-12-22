@@ -34,7 +34,7 @@ func serveWebK(_ string) error {
 			http.NotFound(w, r)
 			return
 		}
-		if p == "/apiws" {
+		if p == "/apiws" || strings.HasPrefix(p, "/api/") {
 			wsProxy.ServeHTTP(w, r)
 			return
 		}
