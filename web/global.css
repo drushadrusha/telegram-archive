@@ -1494,9 +1494,8 @@ audio {
 .storyShell .importerPanel {
   display: flex;
   flex-direction: column;
-  border-radius: 16px;
-  overflow: hidden;
-  background: var(--panel, #fff);
+  background: var(--panel);
+  color: var(--ink);
 }
 
 .storyHeader {
@@ -1505,7 +1504,8 @@ audio {
   justify-content: space-between;
   gap: 12px;
   padding: 12px 16px;
-  border-bottom: 1px solid var(--line, rgba(0, 0, 0, 0.08));
+  border-bottom: 1px solid var(--edge);
+  background: var(--panel);
 }
 
 .storyHeaderTitle {
@@ -1518,28 +1518,30 @@ audio {
   font-size: 1.05rem;
   font-weight: 600;
   line-height: 1.25;
+  color: var(--ink);
 }
 
 .storyHeaderSub {
-  font-size: 0.8rem;
-  color: var(--muted, #707579);
+  font-size: 0.82rem;
+  color: var(--dim);
 }
 
 .storyAccountSelect {
-  max-width: 180px;
-  padding: 6px 10px;
+  max-width: 190px;
+  padding: 7px 10px;
   border-radius: 10px;
-  border: 1px solid var(--line, rgba(0, 0, 0, 0.12));
-  background: var(--bg, #f4f4f5);
-  color: var(--ink, #111);
-  font-size: 0.85rem;
+  border: 1px solid var(--edge);
+  background: var(--hover);
+  color: var(--ink);
+  font-size: 0.86rem;
 }
 
 .storyTabs {
   display: flex;
   gap: 4px;
   padding: 8px 12px 0;
-  border-bottom: 1px solid var(--line, rgba(0, 0, 0, 0.08));
+  border-bottom: 1px solid var(--edge);
+  background: var(--panel);
 }
 
 .storyTabs button {
@@ -1550,7 +1552,7 @@ audio {
   padding: 9px 14px 11px;
   border: none;
   background: transparent;
-  color: var(--muted, #707579);
+  color: var(--dim);
   font-size: 0.92rem;
   font-weight: 600;
   cursor: pointer;
@@ -1559,11 +1561,11 @@ audio {
 }
 
 .storyTabs button:hover:not(:disabled) {
-  background: rgba(51, 144, 236, 0.07);
+  background: var(--hover);
 }
 
 .storyTabs button[aria-selected="true"] {
-  color: var(--blue, #3390ec);
+  color: var(--blue);
 }
 
 .storyTabs button[aria-selected="true"]::after {
@@ -1574,7 +1576,7 @@ audio {
   bottom: 0;
   height: 3px;
   border-radius: 3px 3px 0 0;
-  background: var(--blue, #3390ec);
+  background: var(--blue);
 }
 
 .storyTabCount {
@@ -1582,13 +1584,13 @@ audio {
   font-weight: 600;
   padding: 1px 7px;
   border-radius: 999px;
-  background: rgba(112, 117, 121, 0.14);
-  color: inherit;
+  background: var(--hover);
+  color: var(--dim);
 }
 
 .storyTabs button[aria-selected="true"] .storyTabCount {
-  background: rgba(51, 144, 236, 0.15);
-  color: var(--blue, #3390ec);
+  background: color-mix(in srgb, var(--blue) 14%, transparent);
+  color: var(--blue);
 }
 
 .storySelectBar {
@@ -1597,33 +1599,34 @@ audio {
   justify-content: space-between;
   gap: 8px;
   padding: 8px 14px;
-  border-bottom: 1px solid var(--line, rgba(0, 0, 0, 0.06));
+  border-bottom: 1px solid var(--edge);
+  background: var(--panel);
   font-size: 0.84rem;
 }
 
 .storySelectInfo {
-  color: var(--muted, #707579);
+  color: var(--dim);
 }
 
 .storySelectActions {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
 }
 
 .storyTextBtn {
-  padding: 4px 10px;
+  padding: 5px 10px;
   border: none;
   border-radius: 8px;
   background: transparent;
-  color: var(--blue, #3390ec);
+  color: var(--blue);
   font-size: 0.84rem;
   font-weight: 600;
   cursor: pointer;
 }
 
 .storyTextBtn:hover:not(:disabled) {
-  background: rgba(51, 144, 236, 0.1);
+  background: var(--hover);
 }
 
 .storyTextBtn:disabled {
@@ -1639,7 +1642,7 @@ audio {
 .storyStatus {
   margin: 0 4px 8px;
   font-size: 0.86rem;
-  color: var(--muted, #707579);
+  color: var(--dim);
   text-align: center;
 }
 
@@ -1653,12 +1656,14 @@ audio {
   position: relative;
   border-radius: 12px;
   overflow: hidden;
-  background: #1f2933;
-  transition: transform 0.15s ease, box-shadow 0.15s ease;
+  border: 1px solid var(--edge);
+  background: var(--hover);
+  transition: box-shadow 0.15s ease;
 }
 
 .storyTile.is-selected {
-  box-shadow: inset 0 0 0 3px var(--blue, #3390ec);
+  box-shadow: inset 0 0 0 3px var(--blue);
+  border-color: var(--blue);
 }
 
 .storyTile.is-selected .storyTileBtn img,
@@ -1700,8 +1705,8 @@ audio {
   inset: 0;
   display: grid;
   place-items: center;
-  color: rgba(255, 255, 255, 0.65);
-  background: linear-gradient(135deg, #2b3a48, #1a242f);
+  color: var(--dim);
+  background: var(--hover);
 }
 
 .storyVideoBadge {
@@ -1713,7 +1718,7 @@ audio {
   gap: 3px;
   padding: 3px 7px;
   border-radius: 999px;
-  background: rgba(0, 0, 0, 0.55);
+  background: rgba(0, 0, 0, 0.58);
   backdrop-filter: blur(4px);
   color: #fff;
   font-size: 0.72rem;
@@ -1787,8 +1792,8 @@ audio {
 }
 
 .storyCheck.is-checked .storyCheckCircle {
-  background: var(--blue, #3390ec);
-  border-color: var(--blue, #3390ec);
+  background: var(--blue);
+  border-color: var(--blue);
   transform: scale(1.06);
 }
 
@@ -1800,27 +1805,31 @@ audio {
 
 .storyLoadMoreBtn {
   padding: 8px 18px;
-  border-radius: 999px;
-  border: 1px solid var(--line, rgba(0, 0, 0, 0.12));
-  background: var(--bg, #f4f4f5);
-  color: var(--blue, #3390ec);
+  border-radius: 10px;
+  border: 1px solid var(--edge);
+  background: var(--panel);
+  color: var(--blue);
   font-size: 0.88rem;
   font-weight: 600;
   cursor: pointer;
 }
 
+.storyLoadMoreBtn:hover:not(:disabled) {
+  background: var(--hover);
+}
+
 .storyBottomBar {
   padding: 10px 14px 12px;
-  border-top: 1px solid var(--line, rgba(0, 0, 0, 0.08));
-  background: var(--panel, #fff);
+  border-top: 1px solid var(--edge);
+  background: var(--panel);
 }
 
 .storyArchiveBtn {
   width: 100%;
-  padding: 12px 16px;
+  padding: 11px 16px;
   border: none;
-  border-radius: 12px;
-  background: var(--blue, #3390ec);
+  border-radius: 10px;
+  background: var(--blue);
   color: #fff;
   font-size: 0.95rem;
   font-weight: 600;
@@ -1841,17 +1850,17 @@ audio {
   width: min(92vw, 440px);
   max-height: 92vh;
   padding: 0;
-  border: none;
-  border-radius: 16px;
-  background: #0e1114;
-  color: #fff;
+  border: 1px solid var(--edge);
+  border-radius: 18px;
+  background: var(--panel);
+  color: var(--ink);
   overflow: hidden;
-  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.55);
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.35);
 }
 
 .storyDialog::backdrop {
-  background: rgba(0, 0, 0, 0.72);
-  backdrop-filter: blur(6px);
+  background: rgba(0, 0, 0, 0.6);
+  backdrop-filter: blur(4px);
 }
 
 .storyViewer {
@@ -1865,15 +1874,17 @@ audio {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 10px 12px;
-  background: rgba(0, 0, 0, 0.45);
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--edge);
+  background: var(--panel);
+  color: var(--ink);
 }
 
 .storyViewerMeta {
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 0.84rem;
+  font-size: 0.86rem;
 }
 
 .storyViewerKind {
@@ -1881,7 +1892,7 @@ audio {
 }
 
 .storyViewerDate {
-  opacity: 0.72;
+  color: var(--dim);
 }
 
 .storySavedPill {
@@ -1890,9 +1901,9 @@ audio {
   gap: 3px;
   padding: 2px 8px;
   border-radius: 999px;
-  background: rgba(46, 173, 94, 0.9);
-  color: #fff;
-  font-size: 0.72rem;
+  background: rgba(46, 173, 94, 0.16);
+  color: #218848;
+  font-size: 0.74rem;
   font-weight: 600;
 }
 
@@ -1900,16 +1911,17 @@ audio {
   width: 34px;
   height: 34px;
   border: none;
-  border-radius: 50%;
-  background: rgba(255, 255, 255, 0.12);
-  color: #fff;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--dim);
   display: grid;
   place-items: center;
   cursor: pointer;
 }
 
 .storyViewerClose:hover {
-  background: rgba(255, 255, 255, 0.22);
+  background: var(--hover);
+  color: var(--ink);
 }
 
 .storyViewerStage {
@@ -1917,14 +1929,14 @@ audio {
   display: grid;
   place-items: center;
   min-height: 320px;
-  max-height: 70vh;
-  background: #000;
+  max-height: 68vh;
+  background: #0b0f13;
 }
 
 .storyViewerMedia {
   display: block;
   width: 100%;
-  max-height: 70vh;
+  max-height: 68vh;
   object-fit: contain;
 }
 
@@ -1960,7 +1972,9 @@ audio {
   flex-direction: column;
   gap: 10px;
   padding: 12px 14px;
-  background: rgba(0, 0, 0, 0.55);
+  border-top: 1px solid var(--edge);
+  background: var(--panel);
+  color: var(--ink);
 }
 
 .storyViewerCaption {
@@ -1975,7 +1989,7 @@ audio {
   padding: 10px 14px;
   border: none;
   border-radius: 10px;
-  background: var(--blue, #3390ec);
+  background: var(--blue);
   color: #fff;
   font-size: 0.92rem;
   font-weight: 600;
