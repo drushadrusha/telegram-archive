@@ -475,27 +475,53 @@ func archiveBotUser(id int64) *tg.User {
 	return u
 }
 
+const (
+	archiveBotMsgID = 2000000001
+	storyBotMsgID   = 2000000002
+)
+
+func archiveBotMeta(id int64) (msgID int, about, description, message, button string) {
+	if id == storyBotID {
+		return storyBotMsgID,
+			"Local Telegram Story Archive Mini App",
+			"Connect Telegram, select and archive profile stories, and switch accounts right inside Telegram Web.",
+			"Open Story Archive to save and browse your profile stories.",
+			"Open Story Archive"
+	}
+	return archiveBotMsgID,
+		"Local Telegram Chat Archive Mini App",
+		"Connect Telegram, select and archive chats, and switch accounts right inside Telegram Web.",
+		"Open Chat Archive to save and browse your chats.",
+		"Open Chat Archive"
+}
+
 func archiveBotMessage(id int64) *tg.Message {
-	msg := &tg.Message{
-		ID:      1,
+	msgID, _, _, text, button := archiveBotMeta(id)
+	return &tg.Message{
+		ID:      msgID,
 		PeerID:  &tg.PeerUser{UserID: id},
 		FromID:  &tg.PeerUser{UserID: id},
 		Date:    int(time.Now().Unix()),
-		Message: "Open Chat Archive using the button below to connect Telegram, scan and back up chats, manage settings and switch accounts.",
+		Message: text,
+		ReplyMarkup: &tg.ReplyInlineMarkup{
+			Rows: []tg.KeyboardInlineButtonRow{{
+				Buttons: []tg.KeyboardInlineButton{
+					{
+						Text: button,
+						Type: &tg.InlineButtonTypeWebView{
+							URL: botAppURL(id),
+						},
+					},
+				},
+			}},
+		},
 	}
-	if id == storyBotID {
-		msg.Message = "Open Story Archive to save and browse your profile stories."
-	}
-	return msg
 }
 
 func archiveBotFullUser(id int64) *tg.UsersUserFull {
 	appURL := botAppURL(id)
 	bot := archiveBotUser(id)
-	about, description, button := "Local Telegram Chat Archive Mini App", "Connect Telegram, scan and back up chats, manage storage and switch accounts right inside Telegram Web.", "Open Chat Archive"
-	if id == storyBotID {
-		about, description, button = bot.FirstName, archiveBotMessage(id).Message, "Open Story Archive"
-	}
+	_, about, description, _, button := archiveBotMeta(id)
 	return &tg.UsersUserFull{
 		FullUser: tg.UserFull{
 			ID:             id,
@@ -521,7 +547,7 @@ func injectArchiveBotDialog(res bin.Encoder, id int64) bin.Encoder {
 	dlg := &tg.Dialog{
 		Pinned:     true,
 		Peer:       &tg.PeerUser{UserID: id},
-		TopMessage: 1,
+		TopMessage: msg.ID,
 		NotifySettings: tg.PeerNotifySettings{
 			MuteUntil: 2147483647,
 		},
