@@ -199,7 +199,7 @@ func (a *archiveRPC) findPeers(query string, limit int) (*tg.ContactsFound, erro
 		return nil, err
 	}
 	var e wireEntities
-	for _, botID := range []int64{archiveBotID, storyBotID} {
+	for _, botID := range []int64{archiveBotID, storyBotID, settingsBotID} {
 		bot := archiveBotUser(botID)
 		hay := strings.ToLower(bot.FirstName + " " + bot.Username + " app bot miniapp")
 		if strings.Contains(hay, term) {

@@ -1,4 +1,5 @@
 import { StoryArchivePanel } from "./stories";
+import { SettingsApp } from "./settings";
 import { profile, base, api, warn, color, type Status } from "./api";
 import { Loading } from "./loading";
 import { useDialogs, DialogList, LiveChat } from "./dialogs";
@@ -249,16 +250,20 @@ function App() {
           }}
         />
       ) : s && accounts ? (
-        <Importer
-          s={s}
-          accounts={accounts}
-          reloadAccounts={loadAccounts}
-          mode={
-            new URLSearchParams(location.search).get("app") === "stories"
-              ? "stories"
-              : "chats"
-          }
-        />
+        new URLSearchParams(location.search).get("app") === "settings" ? (
+          <SettingsApp />
+        ) : (
+          <Importer
+            s={s}
+            accounts={accounts}
+            reloadAccounts={loadAccounts}
+            mode={
+              new URLSearchParams(location.search).get("app") === "stories"
+                ? "stories"
+                : "chats"
+            }
+          />
+        )
       ) : (
         <div className="day">
           <Loading>Opening archive…</Loading>

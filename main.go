@@ -130,7 +130,7 @@ func allowed(r *http.Request) bool {
 
 type Input struct {
 	MediaSelection
-	Value, Password, APIID, APIHash, Account, Chat, Key string
+	Value, Password, APIID, APIHash, Account, Chat, Key, WhisperURL, Translator string
 	Chats                                               []string
 	Full                                                bool
 	ID                                                  int64
@@ -286,6 +286,17 @@ func handler(w http.ResponseWriter, r *http.Request) {
 			run("update roster_state set pending=1 where chat=?", b.Value)
 		case "/api/settings/telegram":
 			configureTelegram(b)
+		case "/api/settings/app":
+			run("insert into settings(k,v) values('whisper_url',?) on conflict(k) do update set v=excluded.v", strings.TrimSpace(b.WhisperURL))
+			tr := strings.TrimSpace(b.Translator)
+			if tr == "" {
+				tr = translatorMyMemory
+			}
+			run("insert into settings(k,v) values('translator',?) on conflict(k) do update set v=excluded.v", tr)
+			select {
+			case speechWake <- struct{}{}:
+			default:
+			}
 		case "/api/auth/login", "/api/auth/password", "/api/auth/setup":
 			login(w, r, b)
 		case "/api/auth/logout":
@@ -338,6 +349,12 @@ func handler(w http.ResponseWriter, r *http.Request) {
 			out = rows("select id,label,display,owner from accounts order by rowid")
 		case "/api/mtproto/epoch":
 			out = M{"bootId": serverBootID}
+		case "/api/settings/app":
+			out = M{
+				"whisperUrl": get("whisper_url"),
+				"whisperEnv": strings.TrimSpace(os.Getenv("WHISPER_URL")),
+				"translator": activeTranslator(),
+			}
 		case "/api/status":
 			out = status()
 		case "/api/storage":

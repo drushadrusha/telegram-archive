@@ -16,16 +16,24 @@ var chatArchiveAvatarPNG []byte
 //go:embed bot_story_archive.png
 var storyArchiveAvatarPNG []byte
 
+//go:embed bot_settings.png
+var settingsAvatarPNG []byte
+
 const (
-	archiveBotPhotoID int64 = 7770001001
-	storyBotPhotoID   int64 = 7770001011
+	archiveBotPhotoID  int64 = 7770001001
+	storyBotPhotoID    int64 = 7770001011
+	settingsBotPhotoID int64 = 7770001031
 )
 
 func botPhotoID(id int64) int64 {
-	if id == storyBotID {
+	switch id {
+	case storyBotID:
 		return storyBotPhotoID
+	case settingsBotID:
+		return settingsBotPhotoID
+	default:
+		return archiveBotPhotoID
 	}
-	return archiveBotPhotoID
 }
 
 func botAvatarBytes(photoID int64) []byte {
@@ -34,6 +42,8 @@ func botAvatarBytes(photoID int64) []byte {
 		return chatArchiveAvatarPNG
 	case storyBotPhotoID:
 		return storyArchiveAvatarPNG
+	case settingsBotPhotoID:
+		return settingsAvatarPNG
 	}
 	return nil
 }
@@ -49,16 +59,23 @@ func archiveAppURL() string {
 	return "http://localhost:8080/miniapp/"
 }
 
-const storyBotID int64 = 777000101
+const (
+	storyBotID    int64 = 777000101
+	settingsBotID int64 = 777000103
+)
 
-func localBot(id int64) bool { return id == archiveBotID || id == storyBotID }
+func localBot(id int64) bool { return id == archiveBotID || id == storyBotID || id == settingsBotID }
 
 func botAppURL(id int64) string {
-	if id == storyBotID {
+	if id == storyBotID || id == settingsBotID {
 		u, err := url.Parse(archiveAppURL())
 		check(err)
 		q := u.Query()
-		q.Set("app", "stories")
+		if id == storyBotID {
+			q.Set("app", "stories")
+		} else {
+			q.Set("app", "settings")
+		}
 		u.RawQuery = q.Encode()
 		return u.String()
 	}
@@ -77,25 +94,37 @@ func archiveBotUser(id int64) *tg.User {
 		Username:       "archive_bot",
 		Photo:          &tg.UserProfilePhoto{PhotoID: botPhotoID(id), DCID: archiveDC},
 	}
-	if id == storyBotID {
+	switch id {
+	case storyBotID:
 		u.FirstName = "Story Archive"
 		u.Username = "story_archive_bot"
+	case settingsBotID:
+		u.FirstName = "Settings"
+		u.Username = "archive_settings_bot"
 	}
 	return u
 }
 
 const (
-	archiveBotMsgID = 2000000001
-	storyBotMsgID   = 2000000002
+	archiveBotMsgID  = 2000000001
+	storyBotMsgID    = 2000000002
+	settingsBotMsgID = 2000000003
 )
 
 func archiveBotMeta(id int64) (msgID int, about, description, message, button string) {
-	if id == storyBotID {
+	switch id {
+	case storyBotID:
 		return storyBotMsgID,
 			"Local Telegram Story Archive Mini App",
 			"Connect Telegram, select and archive profile stories, and switch accounts right inside Telegram Web.",
 			"Open Story Archive to save and browse your profile stories.",
 			"Open Story Archive"
+	case settingsBotID:
+		return settingsBotMsgID,
+			"Local Telegram Archive Settings Mini App",
+			"Configure Whisper transcription API URL and message translator right inside Telegram Web.",
+			"Open Settings to configure Whisper and translator.",
+			"Open Settings"
 	}
 	return archiveBotMsgID,
 		"Local Telegram Chat Archive Mini App",

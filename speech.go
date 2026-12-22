@@ -17,6 +17,9 @@ import (
 )
 
 func whisperEndpoint() string {
+	if v := strings.TrimSpace(get("whisper_url")); v != "" {
+		return v
+	}
 	return strings.TrimSpace(os.Getenv("WHISPER_URL"))
 }
 
@@ -85,9 +88,6 @@ func speech(key string, enqueue bool) M {
 }
 
 func speechWorker() {
-	if !whisperEnabled() {
-		return
-	}
 	// Only the single worker owns these scratch directories.
 	dirs, _ := filepath.Glob("media/temporary/speech-*/audio.wav")
 	for _, path := range dirs {
@@ -98,6 +98,10 @@ func speechWorker() {
 
 	// A queued row remains durable throughout inference, including container restarts.
 	for {
+		if !whisperEnabled() {
+			<-speechWake
+			continue
+		}
 		hash := val("select hash from transcripts where state='queued' order by rowid limit 1")
 		if hash == "" {
 			<-speechWake

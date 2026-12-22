@@ -416,7 +416,7 @@ func (w *wsArchiveRPC) OnMessage(s *tgtest.Server, r *tgtest.Request) (err error
 			break
 		}
 		if q.FolderID == 0 && q.OffsetID == 0 && q.OffsetDate == 0 {
-			res = injectArchiveBotDialog(injectArchiveBotDialog(res, storyBotID), archiveBotID)
+			res = injectArchiveBotDialog(injectArchiveBotDialog(injectArchiveBotDialog(res, settingsBotID), storyBotID), archiveBotID)
 		}
 		if l := w.clientLayer(r.Session.AuthKey.ID); l > 0 && l < 237 {
 			return s.SendResult(r, legacyDialogs{res})
@@ -851,8 +851,47 @@ func (w *wsArchiveRPC) OnMessage(s *tgtest.Server, r *tgtest.Request) (err error
 			Users: []tg.UserClass{
 				archiveBotUser(archiveBotID),
 				archiveBotUser(storyBotID),
+				archiveBotUser(settingsBotID),
 			},
 		}
+	case tg.MessagesTranslateTextRequestTypeID:
+		var q tg.MessagesTranslateTextRequest
+		if q.Decode(r.Buf) != nil {
+			return tgerr.New(400, "BAD_REQUEST")
+		}
+		var inputs []string
+		if len(q.Text) > 0 {
+			for _, t := range q.Text {
+				inputs = append(inputs, t.Text)
+			}
+		} else if len(q.ID) > 0 && q.Peer != nil {
+			chat := a.peerKey(q.Peer)
+			for _, mid := range q.ID {
+				var body string
+				if a.archive.QueryRow(`select body from messages where chat=? and id=?`, chat, mid).Scan(&body) == nil {
+					var m Message
+					if json.Unmarshal([]byte(body), &m) == nil {
+						inputs = append(inputs, m.Text)
+					} else {
+						inputs = append(inputs, "")
+					}
+				} else {
+					inputs = append(inputs, "")
+				}
+			}
+		}
+		out := make([]tg.TextWithEntities, 0, len(inputs))
+		ctx, cancel := context.WithTimeout(r.RequestCtx, 20*time.Second)
+		defer cancel()
+		for _, txt := range inputs {
+			tr, err := translateText(ctx, txt, q.ToLang)
+			if err != nil {
+				log.Printf("translateText(%s): %v", q.ToLang, err)
+				tr = txt
+			}
+			out = append(out, tg.TextWithEntities{Text: tr})
+		}
+		result = &tg.MessagesTranslateResult{Result: out}
 	case tg.MessagesGetSavedReactionTagsRequestTypeID:
 		result = &tg.MessagesSavedReactionTags{}
 	case tg.MessagesGetStickersRequestTypeID:
