@@ -25,7 +25,7 @@ func busy() bool {
 	return val("select state from jobs order by id desc limit 1") != "" && val("select 1 from jobs where state in ('Scanning','Downloading','Verifying','Cancelling') limit 1") != ""
 }
 func clearStage() {
-	run("delete from stage;delete from checkpoints;delete from pending;delete from files where hash is null and not exists(select 1 from roster where roster.avatar=files.key) and not exists(select 1 from refs where refs.key=files.key)")
+	run("delete from stage;delete from checkpoints;delete from pending;delete from files where hash is null and key not like 'story-%' and not exists(select 1 from roster where roster.avatar=files.key) and not exists(select 1 from refs where refs.key=files.key)")
 }
 func control(p string, b Input) any {
 	live.Lock()

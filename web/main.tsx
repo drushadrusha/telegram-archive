@@ -1,3 +1,4 @@
+import { StoryArchive } from "./stories";
 import { Reader } from "./reader";
 import { reader, profile, base, api, warn, color, type Status } from "./api";
 import { Loading } from "./loading";
@@ -248,7 +249,17 @@ function App() {
           }}
         />
       ) : s && accounts ? (
-        <Importer s={s} accounts={accounts} reloadAccounts={loadAccounts} />
+        new URLSearchParams(location.search).get("app") === "stories" ? (
+          <StoryArchive
+            connected={s.state === "ready" || s.state === "loading"}
+            accounts={accounts.map((a) => ({
+              id: a.id,
+              label: accountLabel(a),
+            }))}
+          />
+        ) : (
+          <Importer s={s} accounts={accounts} reloadAccounts={loadAccounts} />
+        )
       ) : (
         <div className="day">
           <Loading>Opening archive…</Loading>
@@ -524,9 +535,7 @@ function AddAccountView({ onBack }: { onBack: () => void }) {
                 autoFocus
               />
             </label>
-            <p>
-              Each account has its own chats, files and Telegram session.
-            </p>
+            <p>Each account has its own chats, files and Telegram session.</p>
             {error && <p className="error">{error}</p>}
             <button disabled={busy} className="primary">
               {busy ? "Creating…" : "Continue to Telegram"}
