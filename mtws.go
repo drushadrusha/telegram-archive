@@ -161,7 +161,7 @@ func archiveAppURL() string {
 	if v := os.Getenv("ARCHIVE_PUBLIC_URL"); v != "" {
 		return v
 	}
-	return "http://127.0.0.1:8080/"
+	return "http://127.0.0.1:8080/?miniapp=1"
 }
 
 func archiveBotUser() *tg.User {
