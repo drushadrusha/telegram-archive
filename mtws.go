@@ -700,7 +700,13 @@ func (w *wsArchiveRPC) OnMessage(s *tgtest.Server, r *tgtest.Request) (err error
 	case tg.PaymentsGetPremiumGiftCodeOptionsRequestTypeID:
 		return s.SendVector(r)
 	case tg.MessagesGetPaidReactionPrivacyRequestTypeID:
-		result = &tg.Updates{Date: now, Seq: 1}
+		result = &tg.Updates{
+			Updates: []tg.UpdateClass{
+				&tg.UpdatePaidReactionPrivacy{Private: &tg.PaidReactionPrivacyDefault{}},
+			},
+			Date: now,
+			Seq:  1,
+		}
 	case tg.StoriesGetPeerStoriesRequestTypeID:
 		var q tg.StoriesGetPeerStoriesRequest
 		_ = q.Decode(r.Buf)
@@ -768,7 +774,9 @@ func (w *wsArchiveRPC) OnMessage(s *tgtest.Server, r *tgtest.Request) (err error
 	case tg.CommunitiesGetJoinedCommunitiesRequestTypeID:
 		result = &tg.MessagesChats{}
 	case tg.MessagesGetFeaturedStickersRequestTypeID:
-		result = &tg.MessagesFeaturedStickersNotModified{}
+		result = &tg.MessagesFeaturedStickers{}
+	case tg.MessagesGetEmojiGroupsRequestTypeID:
+		result = &tg.MessagesEmojiGroups{}
 	case tg.ContactsGetBirthdaysRequestTypeID:
 		result = &tg.ContactsContactBirthdays{}
 	case tg.HelpGetPromoDataRequestTypeID:
