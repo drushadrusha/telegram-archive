@@ -947,10 +947,41 @@ func (w *wsArchiveRPC) OnMessage(s *tgtest.Server, r *tgtest.Request) (err error
 		var q tg.LangpackGetDifferenceRequest
 		_ = q.Decode(r.Buf)
 		result = &tg.LangPackDifference{LangCode: q.LangCode, FromVersion: q.FromVersion, Version: q.FromVersion}
+	case tg.LangpackGetLanguagesRequestTypeID:
+		return s.SendVector(r,
+			&tg.LangPackLanguage{
+				Official:    true,
+				LangCode:    "en",
+				Name:        "English",
+				NativeName:  "English",
+				PluralCode:  "en",
+				StringsCount: 1,
+				TranslatedCount: 1,
+			},
+			&tg.LangPackLanguage{
+				Official:    true,
+				LangCode:    "ru",
+				Name:        "Russian",
+				NativeName:  "Русский",
+				PluralCode:  "ru",
+				StringsCount: 1,
+				TranslatedCount: 1,
+			},
+		)
 	case tg.LangpackGetLanguageRequestTypeID:
 		var q tg.LangpackGetLanguageRequest
 		_ = q.Decode(r.Buf)
-		result = &tg.LangPackLanguage{LangCode: q.LangCode, Name: q.LangCode, NativeName: q.LangCode, PluralCode: q.LangCode}
+		if q.LangCode == "ru" {
+			result = &tg.LangPackLanguage{Official: true, LangCode: "ru", Name: "Russian", NativeName: "Русский", PluralCode: "ru"}
+		} else {
+			result = &tg.LangPackLanguage{Official: true, LangCode: q.LangCode, Name: q.LangCode, NativeName: q.LangCode, PluralCode: q.LangCode}
+		}
+	case tg.AccountGetWallPapersRequestTypeID:
+		result = &tg.AccountWallPapers{Hash: 1}
+	case tg.AccountGetWebAuthorizationsRequestTypeID:
+		result = &tg.AccountWebAuthorizations{}
+	case tg.AccountGetConnectedBotsRequestTypeID:
+		result = &tg.AccountConnectedBots{}
 	case tg.StoriesGetAllStoriesRequestTypeID:
 		result = &tg.StoriesAllStories{}
 	case tg.PaymentsGetStarsStatusRequestTypeID:
