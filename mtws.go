@@ -38,10 +38,10 @@ import (
 // client, download, and upload WebSocket connections) to one read-only
 // archive database handle and login grant.
 type wsSession struct {
-	access  grant
-	archive *sql.DB
-	rpc     *archiveRPC
-	mu      sync.Mutex
+	access      grant
+	archive     *sql.DB
+	rpc         *archiveRPC
+	mu          sync.Mutex
 	tgSess      tgtest.Session
 	hasSess     bool
 	updatesSess tgtest.Session
@@ -773,6 +773,38 @@ func (w *wsArchiveRPC) OnMessage(s *tgtest.Server, r *tgtest.Request) (err error
 		result = &tg.StoriesStories{}
 	case tg.PhotosGetUserPhotosRequestTypeID:
 		result = &tg.PhotosPhotos{}
+	case tg.MessagesSendMediaRequestTypeID:
+		var q tg.MessagesSendMediaRequest
+		if q.Decode(r.Buf) != nil {
+			return tgerr.New(400, "BAD_REQUEST")
+		}
+		if a.peerKey(q.Peer) != fmt.Sprint("u", a.self) {
+			return tgerr.New(403, "ARCHIVE_READ_ONLY")
+		}
+		media, ok := q.Media.(*tg.InputMediaDocument)
+		if !ok {
+			return tgerr.New(400, "MEDIA_INVALID")
+		}
+		doc, ok := media.ID.(*tg.InputDocument)
+		if !ok {
+			return tgerr.New(400, "DOCUMENT_INVALID")
+		}
+		assets, err := a.pickerAssets("", fmt.Sprint("d", doc.ID))
+		if err != nil {
+			return err
+		}
+		if len(assets) != 1 {
+			return tgerr.New(400, "DOCUMENT_INVALID")
+		}
+		reply := 0
+		if rep, ok := q.ReplyTo.(*tg.InputReplyToMessage); ok {
+			reply = rep.ReplyToMsgID
+		}
+		id, msg, err := a.appendSavedMessage(q.Message, reply, q.Entities, assets...)
+		if err != nil {
+			return tgerr.New(500, "SAVE_FAILED")
+		}
+		result = &tg.Updates{Updates: []tg.UpdateClass{&tg.UpdateMessageID{ID: id, RandomID: q.RandomID}, &tg.UpdateNewMessage{Message: msg, Pts: 1}}, Users: []tg.UserClass{a.user(a.self)}, Date: now, Seq: 1}
 	case tg.MessagesSendMessageRequestTypeID:
 		var q tg.MessagesSendMessageRequest
 		if q.Decode(r.Buf) != nil {
@@ -896,7 +928,11 @@ func (w *wsArchiveRPC) OnMessage(s *tgtest.Server, r *tgtest.Request) (err error
 	case tg.MessagesGetFavedStickersRequestTypeID:
 		result = &tg.MessagesFavedStickers{}
 	case tg.MessagesGetSavedGifsRequestTypeID:
-		result = &tg.MessagesSavedGifs{}
+		assets, err := a.pickerAssets("GIFs", "")
+		if err != nil {
+			return err
+		}
+		result = &tg.MessagesSavedGifs{Gifs: pickerDocs(assets)}
 	case tg.MessagesGetAttachMenuBotsRequestTypeID:
 		result = &tg.AttachMenuBots{}
 	case tg.MessagesGetSavedReactionTagsRequestTypeID:
@@ -936,7 +972,15 @@ func (w *wsArchiveRPC) OnMessage(s *tgtest.Server, r *tgtest.Request) (err error
 		}
 		result = list
 	case tg.MessagesGetAllStickersRequestTypeID:
-		result = &tg.MessagesAllStickers{}
+		assets, err := a.pickerAssets("Stickers", "")
+		if err != nil {
+			return err
+		}
+		list := &tg.MessagesAllStickers{}
+		if len(assets) > 0 {
+			list.Sets = []tg.StickerSet{pickerSet(len(assets))}
+		}
+		result = list
 	case tg.MessagesGetRecentStickersRequestTypeID:
 		result = &tg.MessagesRecentStickers{}
 	case tg.MessagesSearchCustomEmojiRequestTypeID:
@@ -979,6 +1023,14 @@ func (w *wsArchiveRPC) OnMessage(s *tgtest.Server, r *tgtest.Request) (err error
 		var q tg.MessagesGetStickerSetRequest
 		if q.Decode(r.Buf) != nil {
 			return tgerr.New(400, "BAD_REQUEST")
+		}
+		if set, ok := q.Stickerset.(*tg.InputStickerSetID); ok && set.ID == archivedStickerSetID {
+			assets, err := a.pickerAssets("Stickers", "")
+			if err != nil {
+				return err
+			}
+			result = &tg.MessagesStickerSet{Set: pickerSet(len(assets)), Documents: pickerDocs(assets)}
+			break
 		}
 		if set, ok := q.Stickerset.(*tg.InputStickerSetID); ok && set.ID == archiveEmojiSetID {
 			result, e = a.archivedEmojiSet()
@@ -1453,7 +1505,7 @@ func (a *archiveRPC) ensureSavedChat(wdb *sql.DB) (string, error) {
 	return selfKey, nil
 }
 
-func (a *archiveRPC) appendSavedMessage(text string, replyTo int, entities []tg.MessageEntityClass) (int, tg.MessageClass, error) {
+func (a *archiveRPC) appendSavedMessage(text string, replyTo int, entities []tg.MessageEntityClass, assets ...Asset) (int, tg.MessageClass, error) {
 	wdb, closeDB, err := a.writableDB()
 	if err != nil {
 		return 0, nil, err
@@ -1482,14 +1534,14 @@ func (a *archiveRPC) appendSavedMessage(text string, replyTo int, entities []tg.
 	}
 	now := int(time.Now().Unix())
 	m := Message{
-		Entities: savedEmoji,
-		ID:       nextID,
-		Chat:     selfKey,
-		Date:     now,
-		Out:      true,
-		Text:     text,
-		Reply:    replyTo,
-		Sender:   selfKey,
+		Entities: savedEmoji, Assets: assets,
+		ID:     nextID,
+		Chat:   selfKey,
+		Date:   now,
+		Out:    true,
+		Text:   text,
+		Reply:  replyTo,
+		Sender: selfKey,
 	}
 	wire := &tg.Message{
 		ID:       nextID,
@@ -1512,6 +1564,11 @@ func (a *archiveRPC) appendSavedMessage(text string, replyTo int, entities []tg.
 	}
 	if _, err := tx.Exec(`insert into messages(chat,id,date,body,text,raw,layer) values(?,?,?,?,?,?,237)`, selfKey, nextID, now, string(body), text, raw); err != nil {
 		return 0, nil, err
+	}
+	for _, asset := range assets {
+		if _, err := tx.Exec("insert into refs(chat,id,key) values(?,?,?)", selfKey, nextID, asset.Key); err != nil {
+			return 0, nil, err
+		}
 	}
 	for _, emoji := range savedEmoji {
 		if _, err := tx.Exec("insert or ignore into refs(chat,id,key) values(?,?,?)", selfKey, nextID, emoji["emoji"]); err != nil {
