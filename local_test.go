@@ -74,6 +74,7 @@ func TestAccountBindings(t *testing.T) {
 	if !registerOwner("222", "Other name") || val("select label from accounts where id=?", profileID) != "Custom" {
 		t.Fatal("local account name lost")
 	}
+	t.Setenv("REQUIRE_PASSWORD", "1")
 	req := httptest.NewRequest("GET", "/api/profile/"+profileID+"/status", nil)
 	profileID = "main"
 	w := httptest.NewRecorder()

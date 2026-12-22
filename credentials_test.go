@@ -10,6 +10,7 @@ import (
 )
 
 func TestSetupAndCredentials(t *testing.T) {
+	t.Setenv("REQUIRE_PASSWORD", "1")
 	fixture(t)
 	send := func(path string, body M, cookie *http.Cookie) *httptest.ResponseRecorder {
 		r := httptest.NewRequest("POST", "/api/"+path, strings.NewReader(js(body)))

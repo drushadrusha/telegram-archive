@@ -116,7 +116,7 @@ func password(p string) {
 	sessions = map[string]time.Time{}
 }
 func allowed(r *http.Request) bool {
-	if profileID != "main" {
+	if profileID != "main" || os.Getenv("REQUIRE_PASSWORD") != "1" {
 		return true
 	}
 	c, e := r.Cookie("archive")
@@ -212,7 +212,8 @@ func handler(w http.ResponseWriter, r *http.Request) {
 	}
 	if p == "/api/auth/setup" && r.Method == "GET" {
 		w.Header().Set("Content-Type", "application/json")
-		check(json.NewEncoder(w).Encode(M{"needed": get("password") == ""}))
+		needed := os.Getenv("REQUIRE_PASSWORD") == "1" && get("password") == ""
+		check(json.NewEncoder(w).Encode(M{"needed": needed}))
 		return
 	}
 	if !((p == "/api/auth/login" || p == "/api/auth/setup") && r.Method == "POST") && !allowed(r) {

@@ -354,13 +354,23 @@ func (a *archiveRPC) OnMessage(s *tgtest.Server, r *tgtest.Request) (err error) 
 }
 
 func mtTicket(r *http.Request, account string) connectionProfile {
-	c, e := r.Cookie("archive")
-	check(e)
+	cookieVal := ""
+	if c, e := r.Cookie("archive"); e == nil && c.Value != "" {
+		cookieVal = c.Value
+	}
+	if os.Getenv("REQUIRE_PASSWORD") != "1" {
+		cookieVal = "local-no-auth"
+		authMu.Lock()
+		sessions[cookieVal] = time.Now().Add(10 * 365 * 24 * time.Hour)
+		authMu.Unlock()
+	} else if cookieVal == "" {
+		panic("Locked")
+	}
 	addr := os.Getenv("ARCHIVE_MT_LISTEN")
 	if addr == "" {
 		addr = "127.0.0.1:17300"
 	}
-	profile, e := gatewayMT.issue(account, c.Value, addr)
+	profile, e := gatewayMT.issue(account, cookieVal, addr)
 	if e != nil {
 		panic("Cannot open MTProto listener. Check the port and pending invites.")
 	}

@@ -117,6 +117,7 @@ func TestAssets(t *testing.T) {
 	check(os.MkdirAll(filepath.Dir(object(hash)), 0700))
 	check(os.Rename("tmp", object(hash)))
 	run("update files set hash=?", hash)
+	t.Setenv("REQUIRE_PASSWORD", "1")
 	req := httptest.NewRequest("GET", "/api/media/p55_y", nil)
 	req.Header.Set("Range", "bytes=0-2")
 	w := httptest.NewRecorder()
@@ -253,6 +254,7 @@ func TestAuthenticationAndDiskGuard(t *testing.T) {
 	if w = send("/api/backups", js(M{"id": 1}), token, true); w.Code != 400 || !strings.Contains(w.Body.String(), "Not enough free space") {
 		t.Fatal("space guard")
 	}
+	t.Setenv("REQUIRE_PASSWORD", "1")
 	if send("/api/auth/logout", "{}", token, true).Code != 200 || send("/api/auth/logout", "{}", token, true).Code != 401 {
 		t.Fatal("logout")
 	}
