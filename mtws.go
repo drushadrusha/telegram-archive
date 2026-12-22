@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"crypto/rsa"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"io"
 	"net"
@@ -148,6 +149,10 @@ func (w *wsArchiveRPC) session(keyID [8]byte) (*wsSession, bool) {
 	}
 	return s, true
 }
+
+type rawEncoder func(b *bin.Buffer) error
+
+func (f rawEncoder) Encode(b *bin.Buffer) error { return f(b) }
 
 // legacyUserFull encodes users.userFull with layer 233 userFull#b90c2afd so
 // Telegram Web K can parse user profiles without Constructor not found errors.
@@ -415,6 +420,29 @@ func (w *wsArchiveRPC) OnMessage(s *tgtest.Server, r *tgtest.Request) (err error
 		result = &tg.PeerNotifySettings{}
 	case tg.MessagesReceivedMessagesRequestTypeID:
 		return s.SendVector(r)
+	case tg.StoriesGetAllReadPeerStoriesRequestTypeID:
+		result = &tg.Updates{Date: now, Seq: 1}
+	case tg.MessagesGetStickerSetRequestTypeID:
+		return tgerr.New(400, "STICKERSET_INVALID")
+	case tg.AccountUpdateStatusRequestTypeID:
+		result = &tg.BoolTrue{}
+	case 0xe09d5faf: // account.getSavedMusicIds
+		return s.SendResult(r, rawEncoder(func(b *bin.Buffer) error {
+			b.PutID(0x4fc81d6e) // account.savedMusicIdsNotModified
+			return nil
+		}))
+	case tg.MessagesGetPeerSettingsRequestTypeID:
+		if l := w.clientLayer(r.Session.AuthKey.ID); l > 0 && l < 237 {
+			return s.SendResult(r, rawEncoder(func(b *bin.Buffer) error {
+				b.PutID(0x6880b94d) // messages.peerSettings
+				b.PutID(0xf47741f7) // peerSettings layer 233
+				b.PutInt(0)         // empty flags
+				b.PutVectorHeader(0)
+				b.PutVectorHeader(0)
+				return nil
+			}))
+		}
+		result = &tg.MessagesPeerSettings{}
 	case tg.MessagesRateTranscribedAudioRequestTypeID:
 		result = &tg.BoolTrue{}
 	case tg.MessagesTranscribeAudioRequestTypeID:
@@ -441,10 +469,9 @@ func (w *wsArchiveRPC) OnMessage(s *tgtest.Server, r *tgtest.Request) (err error
 				Text:            text,
 			})
 		}
-		if a.access.account != "main" {
+		if err := enqueueTranscript(a.access.account, key); err != nil {
 			return tgerr.New(400, "TRANSCRIPTION_FAILED")
 		}
-		speech(key, true)
 		if err := s.SendResult(r, &tg.MessagesTranscribedAudio{
 			Pending:         true,
 			TranscriptionID: txID,
@@ -453,7 +480,7 @@ func (w *wsArchiveRPC) OnMessage(s *tgtest.Server, r *tgtest.Request) (err error
 			return err
 		}
 		// Push updateTranscribedAudio over the encrypted MTProto WebSocket once local whisper.cpp finishes.
-		go func(ctx context.Context, session tgtest.Session, peer tg.PeerClass, msgID int, txID int64, hash string) {
+		go func(ctx context.Context, session tgtest.Session, archiveDB *sql.DB, peer tg.PeerClass, msgID int, txID int64, hash string) {
 			ticker := time.NewTicker(500 * time.Millisecond)
 			defer ticker.Stop()
 			deadline := time.NewTimer(30 * time.Minute)
@@ -466,8 +493,11 @@ func (w *wsArchiveRPC) OnMessage(s *tgtest.Server, r *tgtest.Request) (err error
 					return
 				case <-ticker.C:
 					var st, txt string
-					if db.QueryRow("select state, text from transcripts where hash=?", hash).Scan(&st, &txt) != nil {
-						continue
+					if err := archiveDB.QueryRow("select state, text from transcripts where hash=?", hash).Scan(&st, &txt); err != nil {
+						if errors.Is(err, sql.ErrNoRows) {
+							continue
+						}
+						return
 					}
 					if st == "done" || st == "failed" {
 						_ = s.Send(ctx, session, tgtest.MessageFromServer, &tg.UpdateShort{
@@ -483,7 +513,7 @@ func (w *wsArchiveRPC) OnMessage(s *tgtest.Server, r *tgtest.Request) (err error
 					}
 				}
 			}
-		}(r.RequestCtx, r.Session, wirePeer(chat), q.MsgID, txID, hash)
+		}(r.RequestCtx, r.Session, a.archive, wirePeer(chat), q.MsgID, txID, hash)
 		return nil
 	case tg.UsersGetFullUserRequestTypeID:
 		var q tg.UsersGetFullUserRequest
@@ -759,6 +789,44 @@ func (g *gateway) serveWS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.ServeHTTP(w, r)
+}
+
+func enqueueTranscript(account, key string) error {
+	if account == "main" {
+		speech(key, true)
+		return nil
+	}
+	if !validProfile.MatchString(account) {
+		return errors.New("invalid account")
+	}
+	socket := filepath.Join("data", "accounts", account, "api.sock")
+	body, err := json.Marshal(M{"value": key})
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequest(http.MethodPost, "http://account/api/speech", bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Archive", "1")
+	client := &http.Client{
+		Timeout: 10 * time.Second,
+		Transport: &http.Transport{
+			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+				return new(net.Dialer).DialContext(ctx, "unix", socket)
+			},
+		},
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode >= 400 {
+		return errors.New("speech enqueue failed")
+	}
+	return nil
 }
 
 func wsURLFromRequest(r *http.Request) string {

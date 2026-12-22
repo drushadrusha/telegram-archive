@@ -130,7 +130,10 @@ change(
     if(accountNumber === 1 && (globalThis as any).__ARCHIVE_SESSION__) {
       const g = globalThis as any;
       const next = typeof changes === 'function' ? changes(g.__ARCHIVE_SESSION__) : changes;
-      if(next) g.__ARCHIVE_SESSION__ = overrideAll ? next : {...g.__ARCHIVE_SESSION__, ...next};
+      if(next) {
+        g.__ARCHIVE_SESSION__ = overrideAll ? next : {...g.__ARCHIVE_SESSION__, ...next};
+        try { globalThis.sessionStorage.setItem('archive_mtproto_session', JSON.stringify(g.__ARCHIVE_SESSION__)); } catch {}
+      }
     }
     if(accountNumber !== 1) return Promise.resolve();
 """,

@@ -1,17 +1,14 @@
 package main
 
 import (
-	"context"
-	"encoding/json"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
 	"os"
-	"strings"
 	"time"
 )
 
-func serveWebK(addr string) error {
+func serveWebK(_ string) error {
 	files := http.FileServer(http.Dir("webk/upstream/dist"))
 	wsTarget := &url.URL{Scheme: "http", Host: "127.0.0.1:8080"}
 	if os.Getenv("READER_DOCKER") == "1" {
@@ -35,48 +32,7 @@ func serveWebK(addr string) error {
 			wsProxy.ServeHTTP(w, r)
 			return
 		}
-		path, local := strings.CutPrefix(r.URL.Path, "/local/")
-		if !local {
-			files.ServeHTTP(w, r)
-			return
-		}
-		cookie, _ := r.Cookie("webk")
-		if path == "connect" && r.Method == "POST" && r.Header.Get("X-Archive") == "1" && r.Header.Get("Origin") == "http://"+r.Host {
-			var profile connectionProfile
-			if json.NewDecoder(http.MaxBytesReader(w, r.Body, 16384)).Decode(&profile) != nil {
-				w.WriteHeader(400)
-				return
-			}
-			ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
-			defer cancel()
-			client, err := connectReader(ctx, addr, profile, "")
-			if err != nil {
-				w.WriteHeader(403)
-				return
-			}
-			if cookie != nil {
-				if v, ok := readers.Load(cookie.Value); ok {
-					v.(*mtReader).cancel()
-				}
-			}
-			http.SetCookie(w, &http.Cookie{Name: "webk", Path: "/local/", HttpOnly: true, SameSite: http.SameSiteStrictMode, Value: client.register(), MaxAge: 3600})
-			w.WriteHeader(204)
-			return
-		}
-		if cookie == nil || len(cookie.Value) != 64 || r.Header.Get("Sec-Fetch-Site") != "same-origin" {
-			w.WriteHeader(401)
-			return
-		}
-		if path == "tl/query" {
-			serveReadMethod(w, r, cookie.Value)
-			return
-		}
-		if path == "close" && r.Method == "POST" && r.Header.Get("X-Archive") == "1" {
-			w.Header().Set("Clear-Site-Data", `"storage", "cache"`)
-			http.SetCookie(w, &http.Cookie{Name: "webk", Path: "/local/", MaxAge: -1, HttpOnly: true})
-		}
-		r.URL.Path = "/api/reader/" + cookie.Value + "/" + path
-		readerAPI(w, r)
+		files.ServeHTTP(w, r)
 	})
 	return srv.ListenAndServe()
 }
