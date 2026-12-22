@@ -41,8 +41,12 @@ type wsSession struct {
 	archive *sql.DB
 	rpc     *archiveRPC
 	mu      sync.Mutex
-	tgSess  tgtest.Session
-	hasSess bool
+	tgSess      tgtest.Session
+	hasSess     bool
+	updatesSess tgtest.Session
+	hasUpdates  bool
+	pts         int
+	seq         int
 }
 
 func (s *wsSession) close() {
@@ -577,6 +581,10 @@ func (w *wsArchiveRPC) OnMessage(s *tgtest.Server, r *tgtest.Request) (err error
 	sess.mu.Lock()
 	sess.tgSess = r.Session
 	sess.hasSess = true
+	if id == tg.UpdatesGetStateRequestTypeID || id == tg.MessagesGetDialogsRequestTypeID {
+		sess.updatesSess = r.Session
+		sess.hasUpdates = true
+	}
 	sess.mu.Unlock()
 	a := sess.rpc
 	var result bin.Encoder
@@ -1576,7 +1584,16 @@ func (g *gateway) notifyImported(account string, chatIDs []string) {
 		sess.rpc.cache.mu.Unlock()
 
 		sess.mu.Lock()
-		tgSess, has := sess.tgSess, sess.hasSess
+		tgSess, has := sess.updatesSess, sess.hasUpdates
+		if !has {
+			tgSess, has = sess.tgSess, sess.hasSess
+		}
+		if sess.pts == 0 {
+			sess.pts = 1
+		}
+		if sess.seq == 0 {
+			sess.seq = 1
+		}
 		sess.mu.Unlock()
 		if !has {
 			return true
@@ -1611,29 +1628,39 @@ func (g *gateway) notifyImported(account string, chatIDs []string) {
 				var updates []tg.UpdateClass
 				// Send oldest -> newest so Web K updates topMessage cleanly.
 				for i := len(msgs) - 1; i >= 0; i-- {
+					sess.mu.Lock()
+					sess.pts++
+					curPts := sess.pts
+					sess.mu.Unlock()
 					if strings.HasPrefix(chat, "c") {
 						updates = append(updates, &tg.UpdateNewChannelMessage{
 							Message:  msgs[i],
-							Pts:      1,
-							PtsCount: 0,
+							Pts:      curPts,
+							PtsCount: 1,
 						})
 					} else {
 						updates = append(updates, &tg.UpdateNewMessage{
 							Message:  msgs[i],
-							Pts:      1,
-							PtsCount: 0,
+							Pts:      curPts,
+							PtsCount: 1,
 						})
 					}
 				}
+				sess.mu.Lock()
+				sess.seq++
+				curSeq := sess.seq
+				sess.mu.Unlock()
 				chats := append(entities.chats, data.GetChats()...)
 				users := append(entities.users, data.GetUsers()...)
-				_ = rpc.srv.Send(ctx, tgSess, tgtest.MessageFromServer, &tg.Updates{
+				if err := rpc.srv.Send(ctx, tgSess, tgtest.MessageFromServer, &tg.Updates{
 					Updates: updates,
 					Chats:   chats,
 					Users:   users,
 					Date:    now,
-					Seq:     1,
-				})
+					Seq:     curSeq,
+				}); err != nil {
+					log.Printf("notifyImported(%s) send failed: %v", chat, err)
+				}
 			}
 		}()
 		return true
