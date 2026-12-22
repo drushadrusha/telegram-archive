@@ -1491,14 +1491,497 @@ audio {
   overflow: hidden;
 }
 
-.storyGrid {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;padding:8px}
-.storyTile {position:relative;background:#354554;border-radius:8px;overflow:hidden}
-.storyTile button {display:block;width:100%;aspect-ratio:3/4;position:relative;padding:0;color:white}
-.storyTile img {position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
-.storyTile span {position:absolute;bottom:0;left:0;right:0;background:#000a;padding:5px;font-size:.8rem}
-.storyTile label {position:absolute;top:3px;right:3px;background:white;border-radius:5px;padding:5px;display:grid}
-.storyTile input {width:18px;height:18px;margin:0}
-.storyToolbar {display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:10px}
-.storyToolbar [aria-pressed=true] {color:var(--blue);font-weight:bold}
-.storyDialog {width:min(90vw,540px);max-height:90vh;border:none;border-radius:12px;background:var(--panel);color:var(--ink)}
-.storyDialog::backdrop {background:#0009}
+.storyShell .importerPanel {
+  display: flex;
+  flex-direction: column;
+  border-radius: 16px;
+  overflow: hidden;
+  background: var(--panel, #fff);
+}
+
+.storyHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--line, rgba(0, 0, 0, 0.08));
+}
+
+.storyHeaderTitle {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.storyHeaderTitle b {
+  font-size: 1.05rem;
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+.storyHeaderSub {
+  font-size: 0.8rem;
+  color: var(--muted, #707579);
+}
+
+.storyAccountSelect {
+  max-width: 180px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--line, rgba(0, 0, 0, 0.12));
+  background: var(--bg, #f4f4f5);
+  color: var(--ink, #111);
+  font-size: 0.85rem;
+}
+
+.storyTabs {
+  display: flex;
+  gap: 4px;
+  padding: 8px 12px 0;
+  border-bottom: 1px solid var(--line, rgba(0, 0, 0, 0.08));
+}
+
+.storyTabs button {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 9px 14px 11px;
+  border: none;
+  background: transparent;
+  color: var(--muted, #707579);
+  font-size: 0.92rem;
+  font-weight: 600;
+  cursor: pointer;
+  border-radius: 10px 10px 0 0;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.storyTabs button:hover:not(:disabled) {
+  background: rgba(51, 144, 236, 0.07);
+}
+
+.storyTabs button[aria-selected="true"] {
+  color: var(--blue, #3390ec);
+}
+
+.storyTabs button[aria-selected="true"]::after {
+  content: "";
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: 0;
+  height: 3px;
+  border-radius: 3px 3px 0 0;
+  background: var(--blue, #3390ec);
+}
+
+.storyTabCount {
+  font-size: 0.78rem;
+  font-weight: 600;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: rgba(112, 117, 121, 0.14);
+  color: inherit;
+}
+
+.storyTabs button[aria-selected="true"] .storyTabCount {
+  background: rgba(51, 144, 236, 0.15);
+  color: var(--blue, #3390ec);
+}
+
+.storySelectBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--line, rgba(0, 0, 0, 0.06));
+  font-size: 0.84rem;
+}
+
+.storySelectInfo {
+  color: var(--muted, #707579);
+}
+
+.storySelectActions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.storyTextBtn {
+  padding: 4px 10px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--blue, #3390ec);
+  font-size: 0.84rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.storyTextBtn:hover:not(:disabled) {
+  background: rgba(51, 144, 236, 0.1);
+}
+
+.storyTextBtn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.storyScroll {
+  flex: 1;
+  padding: 10px;
+}
+
+.storyStatus {
+  margin: 0 4px 8px;
+  font-size: 0.86rem;
+  color: var(--muted, #707579);
+  text-align: center;
+}
+
+.storyGrid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.storyTile {
+  position: relative;
+  border-radius: 12px;
+  overflow: hidden;
+  background: #1f2933;
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+
+.storyTile.is-selected {
+  box-shadow: inset 0 0 0 3px var(--blue, #3390ec);
+}
+
+.storyTile.is-selected .storyTileBtn img,
+.storyTile.is-selected .storyTileBtn video {
+  transform: scale(0.95);
+  border-radius: 8px;
+}
+
+.storyTile.is-imported .storyTileBtn img,
+.storyTile.is-imported .storyTileBtn video {
+  opacity: 0.62;
+  filter: saturate(0.75);
+}
+
+.storyTileBtn {
+  display: block;
+  width: 100%;
+  aspect-ratio: 3 / 4;
+  position: relative;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: #fff;
+  cursor: pointer;
+}
+
+.storyTileBtn img,
+.storyTileVideo {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transition: transform 0.15s ease, opacity 0.15s ease;
+}
+
+.storyTilePlaceholder {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: rgba(255, 255, 255, 0.65);
+  background: linear-gradient(135deg, #2b3a48, #1a242f);
+}
+
+.storyVideoBadge {
+  position: absolute;
+  top: 7px;
+  left: 7px;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 3px 7px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.55);
+  backdrop-filter: blur(4px);
+  color: #fff;
+  font-size: 0.72rem;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.storyTileDate {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  padding: 20px 8px 7px;
+  background: linear-gradient(to top, rgba(0, 0, 0, 0.72), transparent);
+  font-size: 0.76rem;
+  font-weight: 500;
+  text-align: left;
+  color: #fff;
+  pointer-events: none;
+}
+
+.storyImportedBadge {
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgba(46, 173, 94, 0.92);
+  color: #fff;
+  font-size: 0.72rem;
+  font-weight: 600;
+  line-height: 1.1;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.3);
+  pointer-events: none;
+}
+
+.storyCheck {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 26px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+
+.storyCheck input {
+  position: absolute;
+  opacity: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  cursor: pointer;
+}
+
+.storyCheckCircle {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 2px solid #fff;
+  background: rgba(0, 0, 0, 0.28);
+  display: grid;
+  place-items: center;
+  color: #fff;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.3);
+  transition: background 0.15s ease, border-color 0.15s ease, transform 0.12s ease;
+}
+
+.storyCheck.is-checked .storyCheckCircle {
+  background: var(--blue, #3390ec);
+  border-color: var(--blue, #3390ec);
+  transform: scale(1.06);
+}
+
+.storyLoadMoreWrap {
+  display: flex;
+  justify-content: center;
+  padding: 14px 0 6px;
+}
+
+.storyLoadMoreBtn {
+  padding: 8px 18px;
+  border-radius: 999px;
+  border: 1px solid var(--line, rgba(0, 0, 0, 0.12));
+  background: var(--bg, #f4f4f5);
+  color: var(--blue, #3390ec);
+  font-size: 0.88rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.storyBottomBar {
+  padding: 10px 14px 12px;
+  border-top: 1px solid var(--line, rgba(0, 0, 0, 0.08));
+  background: var(--panel, #fff);
+}
+
+.storyArchiveBtn {
+  width: 100%;
+  padding: 12px 16px;
+  border: none;
+  border-radius: 12px;
+  background: var(--blue, #3390ec);
+  color: #fff;
+  font-size: 0.95rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: filter 0.15s ease;
+}
+
+.storyArchiveBtn:hover:not(:disabled) {
+  filter: brightness(1.06);
+}
+
+.storyArchiveBtn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.storyDialog {
+  width: min(92vw, 440px);
+  max-height: 92vh;
+  padding: 0;
+  border: none;
+  border-radius: 16px;
+  background: #0e1114;
+  color: #fff;
+  overflow: hidden;
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.55);
+}
+
+.storyDialog::backdrop {
+  background: rgba(0, 0, 0, 0.72);
+  backdrop-filter: blur(6px);
+}
+
+.storyViewer {
+  display: flex;
+  flex-direction: column;
+  max-height: 92vh;
+}
+
+.storyViewerHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  background: rgba(0, 0, 0, 0.45);
+}
+
+.storyViewerMeta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.84rem;
+}
+
+.storyViewerKind {
+  font-weight: 600;
+}
+
+.storyViewerDate {
+  opacity: 0.72;
+}
+
+.storySavedPill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(46, 173, 94, 0.9);
+  color: #fff;
+  font-size: 0.72rem;
+  font-weight: 600;
+}
+
+.storyViewerClose {
+  width: 34px;
+  height: 34px;
+  border: none;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.12);
+  color: #fff;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+
+.storyViewerClose:hover {
+  background: rgba(255, 255, 255, 0.22);
+}
+
+.storyViewerStage {
+  position: relative;
+  display: grid;
+  place-items: center;
+  min-height: 320px;
+  max-height: 70vh;
+  background: #000;
+}
+
+.storyViewerMedia {
+  display: block;
+  width: 100%;
+  max-height: 70vh;
+  object-fit: contain;
+}
+
+.storyViewerLoading {
+  position: relative;
+  width: 100%;
+  min-height: 320px;
+  display: grid;
+  place-items: center;
+  color: rgba(255, 255, 255, 0.82);
+  font-size: 0.9rem;
+}
+
+.storyViewerPoster {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  opacity: 0.55;
+  filter: blur(4px);
+}
+
+.storyViewerSpinner {
+  position: relative;
+  padding: 8px 14px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.65);
+}
+
+.storyViewerFooter {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  background: rgba(0, 0, 0, 0.55);
+}
+
+.storyViewerCaption {
+  margin: 0;
+  font-size: 0.9rem;
+  line-height: 1.4;
+  white-space: pre-wrap;
+}
+
+.storyViewerSaveBtn {
+  width: 100%;
+  padding: 10px 14px;
+  border: none;
+  border-radius: 10px;
+  background: var(--blue, #3390ec);
+  color: #fff;
+  font-size: 0.92rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.storyViewerSaveBtn:disabled {
+  opacity: 0.6;
+}

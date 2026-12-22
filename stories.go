@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"github.com/gotd/td/bin"
 	"github.com/gotd/td/telegram"
 	"net/http"
 	"strconv"
@@ -29,6 +30,42 @@ func storyAsset(s *tg.StoryItem) Asset {
 	}
 	return Asset{}
 }
+func savedStoryIDs() map[int]bool {
+	out := map[int]bool{}
+	for _, row := range rows("select id from stories") {
+		if id, ok := row["id"].(int64); ok {
+			out[int(id)] = true
+		} else if id, ok := row["id"].(int); ok {
+			out[id] = true
+		}
+	}
+	return out
+}
+
+func savedStories() []M {
+	res := rows("select id,date,caption,key,kind,raw from stories order by date desc,id desc")
+	out := make([]M, 0, len(res))
+	for _, row := range res {
+		var thumb string
+		if raw, ok := row["raw"].([]byte); ok && len(raw) > 0 {
+			var s tg.StoryItem
+			if s.Decode(&bin.Buffer{Buf: raw}) == nil {
+				thumb = embeddedPhoto(&tg.Message{Media: s.Media})
+			}
+		}
+		out = append(out, M{
+			"id":      row["id"],
+			"date":    row["date"],
+			"caption": row["caption"],
+			"key":     row["key"],
+			"kind":    row["kind"],
+			"thumb":   thumb,
+			"saved":   true,
+		})
+	}
+	return out
+}
+
 func accountStories(ctx context.Context, offset int) M {
 	if offset < 0 {
 		panic("Invalid offset.")
@@ -37,6 +74,7 @@ func accountStories(ctx context.Context, offset int) M {
 	if err != nil {
 		panic(problem(err))
 	}
+	imported := savedStoryIDs()
 	list := []M{}
 	next := 0
 	for _, item := range page.Stories {
@@ -50,7 +88,14 @@ func accountStories(ctx context.Context, offset int) M {
 		if s, ok := item.(*tg.StoryItem); ok {
 			a := storyAsset(s)
 			if a.loc != nil {
-				list = append(list, M{"id": id, "caption": s.Caption, "date": s.Date, "kind": a.Kind, "thumb": embeddedPhoto(&tg.Message{Media: s.Media})})
+				list = append(list, M{
+					"id":      id,
+					"caption": s.Caption,
+					"date":    s.Date,
+					"kind":    a.Kind,
+					"thumb":   embeddedPhoto(&tg.Message{Media: s.Media}),
+					"saved":   imported[id],
+				})
 			}
 		}
 	}
@@ -75,6 +120,10 @@ func selectedStory(ctx context.Context, c *telegram.Client, id int) (*tg.StoryIt
 	panic("Story is no longer available.")
 }
 func previewStory(w http.ResponseWriter, r *http.Request, id int) {
+	if key := val("select key from stories where id=?", id); key != "" {
+		serveFile(w, r, key)
+		return
+	}
 	ctx := r.Context()
 	c := storyClient()
 	_, asset := selectedStory(ctx, c, id)
@@ -82,8 +131,14 @@ func previewStory(w http.ResponseWriter, r *http.Request, id int) {
 	if err != nil {
 		panic(problem(err))
 	}
-	w.Header().Set("Content-Type", "application/octet-stream")
-	w.Header().Set("Content-Disposition", "attachment")
+	contentType := "video/mp4"
+	if asset.Kind == "Photos" {
+		contentType = "image/jpeg"
+	} else if asset.Mime != "" {
+		contentType = asset.Mime
+	}
+	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("Content-Disposition", "inline")
 	if asset.Size > 0 {
 		w.Header().Set("Content-Length", strconv.FormatInt(asset.Size, 10))
 	}
@@ -97,6 +152,9 @@ func archiveSelectedStory(ctx context.Context, id int) {
 		panic("Story archive is already syncing.")
 	}
 	defer storySync.Unlock()
+	if val("select id from stories where id=?", id) != "" {
+		return
+	}
 	c := storyClient()
 	story, asset := selectedStory(ctx, c, id)
 	key := "story-" + asset.Key

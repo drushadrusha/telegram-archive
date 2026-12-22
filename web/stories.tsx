@@ -1,5 +1,5 @@
 import { emojiText } from "./emoji";
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { api, base, profile } from "./api";
 
 type Story = {
@@ -9,16 +9,68 @@ type Story = {
   kind: string;
   key?: string;
   thumb?: string;
+  saved?: boolean;
 };
+
 type Page = { stories: Story[]; next: number };
 
-function Preview({ story, close }: { story: Story; close: () => void }) {
+function formatDate(ts: number) {
+  return new Date(ts * 1000).toLocaleDateString(undefined, {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+  });
+}
+
+function PlayIcon() {
+  return (
+    <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+      <path d="M8 5v14l11-7z" />
+    </svg>
+  );
+}
+
+function CheckIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <polyline points="20 6 9 17 4 12" />
+    </svg>
+  );
+}
+
+function CloseIcon() {
+  return (
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <line x1="18" y1="6" x2="6" y2="18" />
+      <line x1="6" y1="6" x2="18" y2="18" />
+    </svg>
+  );
+}
+
+function Preview({
+  story,
+  isSaved,
+  busy,
+  onSave,
+  close,
+}: {
+  story: Story;
+  isSaved: boolean;
+  busy: boolean;
+  onSave: (id: number) => void;
+  close: () => void;
+}) {
   const dialog = useRef<HTMLDialogElement>(null);
-  const [src, setSrc] = useState(story.key ? base + "media/" + story.key : "");
+  const directSrc = story.key ? base + "media/" + story.key : "";
+  const [src, setSrc] = useState(directSrc);
   const [error, setError] = useState("");
+
   useEffect(() => {
     dialog.current?.showModal();
-    if (story.key) return;
+    if (story.key) {
+      setSrc(base + "media/" + story.key);
+      return;
+    }
     const controller = new AbortController();
     let url = "";
     async function load() {
@@ -28,13 +80,8 @@ function Preview({ story, close }: { story: Story; close: () => void }) {
       if (!res.ok) throw Error(await res.text());
       const blob = await res.blob();
       if (controller.signal.aborted) return;
-      url = URL.createObjectURL(
-        blob.slice(
-          0,
-          blob.size,
-          story.kind === "Photos" ? "image/jpeg" : "video/mp4",
-        ),
-      );
+      const mime = story.kind === "Photos" ? "image/jpeg" : "video/mp4";
+      url = URL.createObjectURL(blob.slice(0, blob.size, mime));
       setSrc(url);
     }
     load().catch((e) => {
@@ -45,30 +92,89 @@ function Preview({ story, close }: { story: Story; close: () => void }) {
       if (url) URL.revokeObjectURL(url);
     };
   }, [story]);
+
   return (
     <dialog
       className="storyDialog"
       ref={dialog}
       onCancel={close}
+      onClick={(e) => {
+        if (e.target === dialog.current) close();
+      }}
       aria-label="Story preview"
     >
-      <button autoFocus onClick={close}>
-        Close preview
-      </button>
-      {src ? (
-        story.kind === "Photos" ? (
-          <img
-            className="storyMedia"
-            src={src}
-            alt={story.caption || "Profile story"}
-          />
-        ) : (
-          <video className="storyMedia" controls playsInline src={src} />
-        )
-      ) : (
-        <p role="status">{error || "Loading preview…"}</p>
-      )}
-      <p>{emojiText(story.caption)}</p>
+      <div className="storyViewer">
+        <div className="storyViewerHeader">
+          <div className="storyViewerMeta">
+            <span className="storyViewerKind">
+              {story.kind === "Photos" ? "Photo" : "Video"}
+            </span>
+            <span className="storyViewerDate">{formatDate(story.date)}</span>
+            {isSaved && (
+              <span className="storySavedPill">
+                <CheckIcon /> Saved
+              </span>
+            )}
+          </div>
+          <button
+            className="storyViewerClose"
+            autoFocus
+            onClick={close}
+            aria-label="Close preview"
+          >
+            <CloseIcon />
+          </button>
+        </div>
+
+        <div className="storyViewerStage">
+          {src ? (
+            story.kind === "Photos" ? (
+              <img
+                className="storyViewerMedia"
+                src={src}
+                alt={story.caption || "Profile story"}
+              />
+            ) : (
+              <video
+                className="storyViewerMedia"
+                controls
+                autoPlay
+                playsInline
+                poster={story.thumb || undefined}
+                src={src}
+              />
+            )
+          ) : (
+            <div className="storyViewerLoading" role="status">
+              {error || (story.thumb ? (
+                <>
+                  <img className="storyViewerPoster" src={story.thumb} alt="" />
+                  <span className="storyViewerSpinner">Loading…</span>
+                </>
+              ) : (
+                "Loading preview…"
+              ))}
+            </div>
+          )}
+        </div>
+
+        {(story.caption || !isSaved) && (
+          <div className="storyViewerFooter">
+            {story.caption && (
+              <p className="storyViewerCaption">{emojiText(story.caption)}</p>
+            )}
+            {!isSaved && (
+              <button
+                className="storyViewerSaveBtn"
+                disabled={busy}
+                onClick={() => onSave(story.id)}
+              >
+                Add to archive
+              </button>
+            )}
+          </div>
+        )}
+      </div>
     </dialog>
   );
 }
@@ -80,14 +186,18 @@ export function StoryArchive({
   connected: boolean;
   accounts: { id: string; label: string }[];
 }) {
-  const [saved, setSaved] = useState<Story[]>([]),
-    [live, setLive] = useState<Story[]>([]);
-  const [selected, select] = useState<number[]>([]),
-    [preview, show] = useState<Story | null>(null);
-  const [next, page] = useState(0),
-    [busy, wait] = useState(false),
-    [message, status] = useState("");
+  const [saved, setSaved] = useState<Story[]>([]);
+  const [live, setLive] = useState<Story[]>([]);
+  const [selected, select] = useState<number[]>([]);
+  const [preview, show] = useState<Story | null>(null);
+  const [next, page] = useState(0);
+  const [busy, wait] = useState(false);
+  const [message, status] = useState("");
   const [tab, switchTab] = useState<"account" | "archive">("account");
+
+  const savedIds = useMemo(() => new Set(saved.map((s) => s.id)), [saved]);
+  const isImported = (s: Story) => Boolean(s.saved || savedIds.has(s.id));
+
   async function load(offset: number) {
     const data = await api<Page>("stories/account?offset=" + offset);
     setLive((old) =>
@@ -100,11 +210,13 @@ export function StoryArchive({
     );
     page(data.next);
   }
+
   useEffect(() => {
     api<Story[]>("stories")
       .then(setSaved)
       .catch((e) => status(e.message));
   }, []);
+
   useEffect(() => {
     if (!connected) {
       switchTab("archive");
@@ -116,17 +228,33 @@ export function StoryArchive({
       .catch((e) => status(e.message))
       .finally(() => wait(false));
   }, [connected]);
-  async function save() {
+
+  // Drop any IDs that become already-imported after refreshing saved list
+  useEffect(() => {
+    select((old) => old.filter((id) => !savedIds.has(id)));
+  }, [savedIds]);
+
+  const selectableIds = useMemo(
+    () => live.filter((s) => !isImported(s)).map((s) => s.id),
+    [live, savedIds],
+  );
+  const allSelected =
+    selectableIds.length > 0 && selected.length === selectableIds.length;
+
+  async function saveIDs(ids: number[]) {
+    const todo = ids.filter((id) => !savedIds.has(id));
+    if (!todo.length) return;
     wait(true);
     let count = 0;
     status("");
     try {
-      for (const id of selected) {
+      for (const id of todo) {
         await api("stories", { id });
         count++;
         select((old) => old.filter((x) => x !== id));
-        status("Saved " + count + " of " + selected.length);
+        status(`Saved ${count} of ${todo.length}`);
       }
+      status(`Saved ${count} ${count === 1 ? "story" : "stories"}`);
     } catch (e) {
       status((e as Error).message);
     } finally {
@@ -138,123 +266,233 @@ export function StoryArchive({
       wait(false);
     }
   }
+
   const list = tab === "account" ? live : saved;
+  const importedCount = live.filter((s) => isImported(s)).length;
+
   return (
-    <div className="importerShell">
-      <section className="importerPanel">
-        <header>
-          <b className="flex">Story Archive</b>
-          <select
-            aria-label="Telegram account"
-            disabled={busy}
-            value={profile}
-            onChange={(e) => {
-              sessionStorage.setItem("profile", e.target.value);
-              location.reload();
-            }}
-          >
-            {accounts.map((a) => (
-              <option key={a.id} value={a.id}>
-                {a.label}
-              </option>
-            ))}
-          </select>
+    <div className="importerShell storyShell">
+      <section className="importerPanel storyPanel">
+        <header className="storyHeader">
+          <div className="storyHeaderTitle">
+            <b>Story Archive</b>
+            <span className="storyHeaderSub">
+              {tab === "account"
+                ? `${live.length} loaded · ${importedCount} saved`
+                : `${saved.length} archived`}
+            </span>
+          </div>
+          {accounts.length > 1 && (
+            <select
+              className="storyAccountSelect"
+              aria-label="Telegram account"
+              disabled={busy}
+              value={profile}
+              onChange={(e) => {
+                sessionStorage.setItem("profile", e.target.value);
+                location.reload();
+              }}
+            >
+              {accounts.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.label}
+                </option>
+              ))}
+            </select>
+          )}
         </header>
-        <div className="storyToolbar">
+
+        <div className="storyTabs" role="tablist">
           <button
+            role="tab"
             disabled={!connected}
+            aria-selected={tab === "account"}
             aria-pressed={tab === "account"}
             onClick={() => switchTab("account")}
           >
             My stories
           </button>
           <button
+            role="tab"
+            aria-selected={tab === "archive"}
             aria-pressed={tab === "archive"}
             onClick={() => switchTab("archive")}
           >
-            Saved ({saved.length})
+            Saved <span className="storyTabCount">{saved.length}</span>
           </button>
-          {tab === "account" && (
-            <button
-              className="primary"
-              disabled={!selected.length || busy}
-              onClick={save}
-            >
-              Archive selected ({selected.length})
-            </button>
-          )}
         </div>
-        <div className="importerScroll">
-          <p role="status">
-            {message ||
-              (busy
-                ? "Loading…"
-                : !connected
-                  ? "Connect Telegram in Archive Manager to browse your account."
-                  : !list.length
-                    ? "No stories here yet."
-                    : "")}
-          </p>
+
+        {tab === "account" && connected && live.length > 0 && (
+          <div className="storySelectBar">
+            <span className="storySelectInfo">
+              {selectableIds.length === 0
+                ? "All loaded stories are archived"
+                : selected.length > 0
+                  ? `${selected.length} of ${selectableIds.length} selected`
+                  : `${selectableIds.length} available to archive`}
+            </span>
+            <div className="storySelectActions">
+              <button
+                type="button"
+                className="storyTextBtn"
+                disabled={busy || selectableIds.length === 0 || allSelected}
+                onClick={() => select(selectableIds)}
+              >
+                Select all
+              </button>
+              <button
+                type="button"
+                className="storyTextBtn"
+                disabled={busy || selected.length === 0}
+                onClick={() => select([])}
+              >
+                Select none
+              </button>
+            </div>
+          </div>
+        )}
+
+        <div className="importerScroll storyScroll">
+          {(message || (busy && !list.length) || (!connected && tab === "account") || (!busy && !list.length)) && (
+            <p className="storyStatus" role="status">
+              {message ||
+                (busy
+                  ? "Loading stories…"
+                  : !connected
+                    ? "Connect Telegram in Archive Manager to browse your account."
+                    : "No stories here yet.")}
+            </p>
+          )}
+
           <div className="storyGrid">
             {list.map((s) => {
-              const local = saved.find((x) => x.id === s.id),
-                date = new Date(s.date * 1000).toLocaleDateString();
-              const thumb =
-                s.thumb ||
-                (local?.key
-                  ? base +
-                    "media/" +
-                    local.key +
-                    (s.kind === "Photos" ? "" : "?preview=image")
-                  : "");
+              const local = saved.find((x) => x.id === s.id);
+              const imported = tab === "account" && isImported(s);
+              const checked = selected.includes(s.id);
+              const isVideo = s.kind !== "Photos";
+              const thumb = s.thumb || local?.thumb || "";
+              const videoPosterSrc =
+                !thumb && isVideo && local?.key
+                  ? `${base}media/${local.key}#t=0.1`
+                  : "";
+              const date = new Date(s.date * 1000).toLocaleDateString(undefined, {
+                day: "numeric",
+                month: "short",
+              });
+
               return (
-                <div className="storyTile" key={s.id}>
+                <div
+                  className={`storyTile${checked ? " is-selected" : ""}${imported ? " is-imported" : ""}`}
+                  key={s.id}
+                >
                   <button
+                    className="storyTileBtn"
                     aria-label={"Preview story " + s.id}
-                    onClick={() => show(s)}
+                    onClick={() => show(local ? { ...s, key: local.key, thumb: thumb || local.thumb, saved: true } : s)}
                   >
-                    {thumb && <img loading="lazy" src={thumb} alt="" />}
-                    <span>
-                      {s.kind === "Photos" ? "Photo" : "Video"} · {date}
-                    </span>
-                  </button>
-                  {tab === "account" && (
-                    <label>
-                      <input
-                        type="checkbox"
-                        disabled={busy}
-                        aria-label={"Select story " + s.id}
-                        checked={selected.includes(s.id)}
-                        onChange={(e) =>
-                          select(
-                            e.target.checked
-                              ? [...selected, s.id]
-                              : selected.filter((id) => id !== s.id),
-                          )
-                        }
+                    {thumb ? (
+                      <img loading="lazy" src={thumb} alt="" />
+                    ) : videoPosterSrc ? (
+                      <video
+                        className="storyTileVideo"
+                        muted
+                        playsInline
+                        preload="metadata"
+                        src={videoPosterSrc}
                       />
-                    </label>
-                  )}
+                    ) : (
+                      <div className="storyTilePlaceholder">
+                        {isVideo ? <PlayIcon /> : null}
+                      </div>
+                    )}
+
+                    {isVideo && (
+                      <span className="storyVideoBadge" aria-label="Video">
+                        <PlayIcon /> Video
+                      </span>
+                    )}
+
+                    <span className="storyTileDate">{date}</span>
+                  </button>
+
+                  {tab === "account" &&
+                    (imported ? (
+                      <span
+                        className="storyImportedBadge"
+                        title="Already in archive"
+                      >
+                        <CheckIcon /> Saved
+                      </span>
+                    ) : (
+                      <label
+                        className={`storyCheck${checked ? " is-checked" : ""}`}
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <input
+                          type="checkbox"
+                          disabled={busy}
+                          aria-label={"Select story " + s.id}
+                          checked={checked}
+                          onChange={(e) =>
+                            select(
+                              e.target.checked
+                                ? [...selected, s.id]
+                                : selected.filter((id) => id !== s.id),
+                            )
+                          }
+                        />
+                        <span className="storyCheckCircle">
+                          {checked && <CheckIcon />}
+                        </span>
+                      </label>
+                    ))}
                 </div>
               );
             })}
           </div>
+
           {tab === "account" && connected && (next > 0 || !list.length) && (
-            <button
-              disabled={busy}
-              onClick={() => {
-                wait(true);
-                status("");
-                load(next)
-                  .catch((e) => status(e.message))
-                  .finally(() => wait(false));
-              }}
-            >
-              {next ? "Load more stories" : "Refresh"}
-            </button>
+            <div className="storyLoadMoreWrap">
+              <button
+                className="storyLoadMoreBtn"
+                disabled={busy}
+                onClick={() => {
+                  wait(true);
+                  status("");
+                  load(next)
+                    .catch((e) => status(e.message))
+                    .finally(() => wait(false));
+                }}
+              >
+                {busy ? "Loading…" : next ? "Load more stories" : "Refresh"}
+              </button>
+            </div>
           )}
         </div>
-        {preview && <Preview story={preview} close={() => show(null)} />}
+
+        {tab === "account" && selected.length > 0 && (
+          <div className="storyBottomBar">
+            <button
+              className="storyArchiveBtn"
+              disabled={busy}
+              onClick={() => saveIDs(selected)}
+            >
+              {busy
+                ? message || "Archiving…"
+                : `Archive selected (${selected.length})`}
+            </button>
+          </div>
+        )}
+
+        {preview && (
+          <Preview
+            story={preview}
+            isSaved={isImported(preview)}
+            busy={busy}
+            onSave={(id) => saveIDs([id])}
+            close={() => show(null)}
+          />
+        )}
       </section>
     </div>
   );

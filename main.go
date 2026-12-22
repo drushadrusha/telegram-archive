@@ -307,7 +307,7 @@ func handler(w http.ResponseWriter, r *http.Request) {
 			previewStory(w, r, int(number(r.URL.Query().Get("id"))))
 			return
 		case "/api/stories":
-			out = rows("select id,date,caption,key,kind from stories order by date desc,id desc")
+			out = savedStories()
 		case "/api/events":
 			w.Header().Set("Content-Type", "text/event-stream")
 			w.Header().Set("X-Accel-Buffering", "no")
