@@ -120,10 +120,18 @@ func TestArchiveWebSocketMTProto(t *testing.T) {
 			t.Fatalf("messages.getDialogs: %v", err)
 		}
 		d, ok := dialogs.AsModified()
-		if !ok || len(d.GetDialogs()) != 2 {
-			t.Fatalf("expected 2 dialogs, got %#v", dialogs)
+		if !ok || len(d.GetDialogs()) != 3 {
+			t.Fatalf("expected 3 dialogs (including Archive Manager bot), got %#v", dialogs)
 		}
-		t.Log("MessagesGetDialogs ok")
+		wv, err := api.MessagesRequestMainWebView(ctx, &tg.MessagesRequestMainWebViewRequest{
+			Peer:     &tg.InputPeerUser{UserID: archiveBotID},
+			Bot:      &tg.InputUser{UserID: archiveBotID},
+			Platform: "web",
+		})
+		if err != nil || wv.URL == "" {
+			t.Fatalf("requestMainWebView: %#v err=%v", wv, err)
+		}
+		t.Log("MessagesGetDialogs & RequestMainWebView ok")
 		hist, err := api.MessagesGetHistory(ctx, &tg.MessagesGetHistoryRequest{
 			Peer:  &tg.InputPeerChat{ChatID: 11},
 			Limit: 20,

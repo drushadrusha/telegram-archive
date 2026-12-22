@@ -29,7 +29,7 @@ func serveWebK(_ string) error {
 			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 		}
 		w.Header().Set("X-Content-Type-Options", "nosniff")
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' blob:; worker-src 'self' blob:; connect-src 'self' ws://127.0.0.1:8091 ws://localhost:8091 ws://127.0.0.1:8080 ws://localhost:8080 blob: data:; img-src 'self' data: blob: https://tile.openstreetmap.org; media-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' blob:; worker-src 'self' blob:; connect-src 'self' ws://127.0.0.1:8091 ws://localhost:8091 ws://127.0.0.1:8080 ws://localhost:8080 blob: data:; frame-src 'self' http://127.0.0.1:8080 http://localhost:8080; img-src 'self' data: blob: https://tile.openstreetmap.org; media-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
 		if r.Host != "127.0.0.1:8091" {
 			http.NotFound(w, r)
 			return

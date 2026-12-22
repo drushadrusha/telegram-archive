@@ -181,7 +181,6 @@ func handler(w http.ResponseWriter, r *http.Request) {
 	}()
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.Header().Set("X-Frame-Options", "DENY")
 	p := r.URL.Path
 	if profileID == "main" && p == "/apiws" {
 		gatewayMT.serveWS(w, r)
@@ -196,7 +195,7 @@ func handler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !strings.HasPrefix(p, "/api/") {
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data: blob: https://tile.openstreetmap.org; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data: blob: https://tile.openstreetmap.org; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'self' http://127.0.0.1:8091 http://localhost:8091")
 		http.FileServer(http.Dir("web/dist")).ServeHTTP(w, r)
 		return
 	}

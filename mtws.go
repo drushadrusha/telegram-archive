@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -154,6 +155,90 @@ type rawEncoder func(b *bin.Buffer) error
 
 func (f rawEncoder) Encode(b *bin.Buffer) error { return f(b) }
 
+const archiveBotID int64 = 777000100
+
+func archiveAppURL() string {
+	if v := os.Getenv("ARCHIVE_PUBLIC_URL"); v != "" {
+		return v
+	}
+	return "http://127.0.0.1:8080/"
+}
+
+func archiveBotUser() *tg.User {
+	return &tg.User{
+		ID:             archiveBotID,
+		AccessHash:     archiveBotID,
+		Bot:            true,
+		Verified:       true,
+		BotHasMainApp:  true,
+		BotInfoVersion: 1,
+		FirstName:      "Archive Manager",
+		Username:       "archive_bot",
+	}
+}
+
+func archiveBotMessage() *tg.Message {
+	return &tg.Message{
+		ID:      1,
+		PeerID:  &tg.PeerUser{UserID: archiveBotID},
+		FromID:  &tg.PeerUser{UserID: archiveBotID},
+		Date:    int(time.Now().Unix()),
+		Message: "Open Archive Manager using the button below to connect Telegram, scan and back up chats, manage settings and switch accounts.",
+	}
+}
+
+func archiveBotFullUser() *tg.UsersUserFull {
+	appURL := archiveAppURL()
+	bot := archiveBotUser()
+	return &tg.UsersUserFull{
+		FullUser: tg.UserFull{
+			ID:             archiveBotID,
+			About:          "Local Telegram Archive Manager Mini App",
+			Settings:       tg.PeerSettings{},
+			NotifySettings: tg.PeerNotifySettings{},
+			BotInfo: tg.BotInfo{
+				UserID:      archiveBotID,
+				Description: "Connect Telegram, scan and back up chats, manage storage and switch accounts right inside Telegram Web.",
+				MenuButton: &tg.BotMenuButton{
+					Text: "Manage Archive",
+					URL:  appURL,
+				},
+			},
+		},
+		Users: []tg.UserClass{bot},
+	}
+}
+
+func injectArchiveBotDialog(res bin.Encoder) bin.Encoder {
+	bot := archiveBotUser()
+	msg := archiveBotMessage()
+	dlg := &tg.Dialog{
+		Pinned:     true,
+		Peer:       &tg.PeerUser{UserID: archiveBotID},
+		TopMessage: 1,
+		NotifySettings: tg.PeerNotifySettings{
+			MuteUntil: 2147483647,
+		},
+	}
+	switch v := res.(type) {
+	case *tg.MessagesDialogs:
+		cp := *v
+		cp.Dialogs = append([]tg.DialogClass{dlg}, v.Dialogs...)
+		cp.Messages = append([]tg.MessageClass{msg}, v.Messages...)
+		cp.Users = append([]tg.UserClass{bot}, v.Users...)
+		return &cp
+	case *tg.MessagesDialogsSlice:
+		cp := *v
+		cp.Count++
+		cp.Dialogs = append([]tg.DialogClass{dlg}, v.Dialogs...)
+		cp.Messages = append([]tg.MessageClass{msg}, v.Messages...)
+		cp.Users = append([]tg.UserClass{bot}, v.Users...)
+		return &cp
+	default:
+		return res
+	}
+}
+
 // legacyUserFull encodes users.userFull with layer 233 userFull#b90c2afd so
 // Telegram Web K can parse user profiles without Constructor not found errors.
 type legacyUserFull struct {
@@ -170,6 +255,10 @@ func (u legacyUserFull) Encode(b *bin.Buffer) error {
 	}
 	if f.ProfilePhoto != nil {
 		flags.Set(2)
+	}
+	hasBotInfo := f.BotInfo.UserID != 0 || f.BotInfo.Description != ""
+	if hasBotInfo {
+		flags.Set(3)
 	}
 	if err := flags.Encode(b); err != nil {
 		return err
@@ -191,6 +280,11 @@ func (u legacyUserFull) Encode(b *bin.Buffer) error {
 	}
 	if err := f.NotifySettings.Encode(b); err != nil {
 		return err
+	}
+	if hasBotInfo {
+		if err := f.BotInfo.Encode(b); err != nil {
+			return err
+		}
 	}
 	b.PutInt(f.CommonChatsCount)
 	b.PutVectorHeader(len(u.raw.Chats))
@@ -318,6 +412,9 @@ func (w *wsArchiveRPC) OnMessage(s *tgtest.Server, r *tgtest.Request) (err error
 			e = err
 			break
 		}
+		if q.FolderID == 0 && q.OffsetID == 0 && q.OffsetDate == 0 {
+			res = injectArchiveBotDialog(res)
+		}
 		if l := w.clientLayer(r.Session.AuthKey.ID); l > 0 && l < 237 {
 			return s.SendResult(r, legacyDialogs{res})
 		}
@@ -326,6 +423,12 @@ func (w *wsArchiveRPC) OnMessage(s *tgtest.Server, r *tgtest.Request) (err error
 		var q tg.MessagesGetHistoryRequest
 		if q.Decode(r.Buf) != nil {
 			return tgerr.New(400, "BAD_REQUEST")
+		}
+		if a.peerKey(q.Peer) == fmt.Sprintf("u%d", archiveBotID) {
+			return s.SendResult(r, &tg.MessagesMessages{
+				Messages: []tg.MessageClass{archiveBotMessage()},
+				Users:    []tg.UserClass{archiveBotUser()},
+			})
 		}
 		result, e = a.history(q)
 	case tg.UploadGetFileRequestTypeID:
@@ -357,7 +460,11 @@ func (w *wsArchiveRPC) OnMessage(s *tgtest.Server, r *tgtest.Request) (err error
 			case *tg.InputUserSelf:
 				users = append(users, a.user(a.self))
 			case *tg.InputUser:
-				users = append(users, a.user(v.UserID))
+				if v.UserID == archiveBotID {
+					users = append(users, archiveBotUser())
+				} else {
+					users = append(users, a.user(v.UserID))
+				}
 			default:
 				return tgerr.New(400, "USER_ID_INVALID")
 			}
@@ -516,15 +623,30 @@ func (w *wsArchiveRPC) OnMessage(s *tgtest.Server, r *tgtest.Request) (err error
 			}
 		}(r.RequestCtx, r.Session, a.archive, wirePeer(chat), q.MsgID, txID, hash)
 		return nil
+	case tg.MessagesRequestWebViewRequestTypeID,
+		tg.MessagesRequestSimpleWebViewRequestTypeID,
+		tg.MessagesRequestMainWebViewRequestTypeID,
+		tg.MessagesRequestAppWebViewRequestTypeID:
+		result = &tg.WebViewResultURL{
+			Fullsize: true,
+			URL:      archiveAppURL(),
+		}
 	case tg.UsersGetFullUserRequestTypeID:
 		var q tg.UsersGetFullUserRequest
 		if q.Decode(r.Buf) != nil {
 			return tgerr.New(400, "BAD_REQUEST")
 		}
-		uf, err := a.fullUser(a.userID(q.ID))
-		if err != nil {
-			e = err
-			break
+		uid := a.userID(q.ID)
+		var uf *tg.UsersUserFull
+		if uid == archiveBotID {
+			uf = archiveBotFullUser()
+		} else {
+			var err error
+			uf, err = a.fullUser(uid)
+			if err != nil {
+				e = err
+				break
+			}
 		}
 		if l := w.clientLayer(r.Session.AuthKey.ID); l > 0 && l < 237 {
 			return s.SendResult(r, legacyUserFull{uf})
