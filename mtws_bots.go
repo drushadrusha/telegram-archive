@@ -15,7 +15,7 @@ func archiveAppURL() string {
 	if v := os.Getenv("ARCHIVE_PUBLIC_URL"); v != "" {
 		return v
 	}
-	return "http://127.0.0.1:8080/"
+	return "http://127.0.0.1:8080/miniapp/"
 }
 
 const storyBotID int64 = 777000101

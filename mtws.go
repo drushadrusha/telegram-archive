@@ -1650,5 +1650,12 @@ func wsURLFromRequest(r *http.Request) string {
 	if v := os.Getenv("ARCHIVE_MT_WS_URL"); v != "" {
 		return v
 	}
-	return "ws://127.0.0.1:8091/apiws"
+	scheme := "ws"
+	if r != nil && (r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")) {
+		scheme = "wss"
+	}
+	if r != nil && r.Host != "" {
+		return scheme + "://" + r.Host + "/apiws"
+	}
+	return "ws://127.0.0.1:8080/apiws"
 }

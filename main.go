@@ -195,7 +195,20 @@ func handler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !strings.HasPrefix(p, "/api/") {
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; media-src 'self' blob:; img-src 'self' data: blob: https://tile.openstreetmap.org; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'self' http://127.0.0.1:8091 http://localhost:8091")
+		if p == "/miniapp" {
+			http.Redirect(w, r, "/miniapp/", http.StatusMovedPermanently)
+			return
+		}
+		if strings.HasPrefix(p, "/miniapp/") {
+			w.Header().Set("Content-Security-Policy", "default-src 'self'; media-src 'self' blob:; img-src 'self' data: blob: https://tile.openstreetmap.org; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'self'")
+			http.StripPrefix("/miniapp", http.FileServer(http.Dir("web/dist"))).ServeHTTP(w, r)
+			return
+		}
+		if webKStaticHandler != nil {
+			webKStaticHandler.ServeHTTP(w, r)
+			return
+		}
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; media-src 'self' blob:; img-src 'self' data: blob: https://tile.openstreetmap.org; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'self'")
 		http.FileServer(http.Dir("web/dist")).ServeHTTP(w, r)
 		return
 	}
@@ -460,7 +473,7 @@ func main() {
 	go speechWorker()
 	startTelegram()
 	api := http.HandlerFunc(handler)
-	startWebKServer(api)
+	initWebKStatic()
 	log.Print("Local Archive listening on :8080")
 	check((&http.Server{Addr: ":8080", Handler: api, ReadHeaderTimeout: 10 * time.Second}).ListenAndServe())
 }

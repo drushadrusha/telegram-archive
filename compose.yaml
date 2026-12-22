@@ -4,8 +4,6 @@ services:
     restart: unless-stopped
     ports:
       - "127.0.0.1:${PORT:-8080}:8080"
-      - "127.0.0.1:${WEBK_PORT:-8091}:8091"
-      - "127.0.0.1:${MTPROTO_PORT:-17300}:17300"
     environment:
       ARCHIVE_MT_LISTEN: "0.0.0.0:17300"
       TG_API_ID: ${TG_API_ID:-}
