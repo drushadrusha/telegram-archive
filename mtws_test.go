@@ -115,6 +115,18 @@ func TestArchiveWebSocketMTProto(t *testing.T) {
 		if !ok || len(cc.Contacts) != 1 || cc.Contacts[0].UserID != 14 {
 			t.Fatalf("expected 1 archived contact (u14), got %#v", contacts)
 		}
+		sets, err := api.MessagesGetEmojiStickers(ctx, 0)
+		if _, ok := sets.(*tg.MessagesAllStickers); err != nil || !ok {
+			t.Fatalf("emoji picker packs: %T, %v", sets, err)
+		}
+		words, err := api.MessagesGetEmojiKeywordsDifference(ctx, &tg.MessagesGetEmojiKeywordsDifferenceRequest{LangCode: "en"})
+		if err != nil || len(words.Keywords) == 0 {
+			t.Fatalf("emoji search keywords: %v", err)
+		}
+		update, err := api.MessagesGetEmojiKeywordsDifference(ctx, &tg.MessagesGetEmojiKeywordsDifferenceRequest{LangCode: "en", FromVersion: words.Version})
+		if err != nil || len(update.Keywords) != 0 {
+			t.Fatalf("emoji keyword update: %v", err)
+		}
 		t.Log("bootstrap RPCs ok")
 		dialogs, err := api.MessagesGetDialogs(ctx, &tg.MessagesGetDialogsRequest{
 			OffsetPeer: &tg.InputPeerEmpty{},
@@ -124,8 +136,8 @@ func TestArchiveWebSocketMTProto(t *testing.T) {
 			t.Fatalf("messages.getDialogs: %v", err)
 		}
 		d, ok := dialogs.AsModified()
-		if !ok || len(d.GetDialogs()) != 3 {
-			t.Fatalf("expected 3 dialogs (including Archive Manager bot), got %#v", dialogs)
+		if !ok || len(d.GetDialogs()) != 4 {
+			t.Fatalf("expected 4 dialogs (including both archive bots), got %#v", dialogs)
 		}
 		wv, err := api.MessagesRequestMainWebView(ctx, &tg.MessagesRequestMainWebViewRequest{
 			Peer:     &tg.InputPeerUser{UserID: archiveBotID},
@@ -135,7 +147,12 @@ func TestArchiveWebSocketMTProto(t *testing.T) {
 		if err != nil || wv.URL == "" {
 			t.Fatalf("requestMainWebView: %#v err=%v", wv, err)
 		}
-		t.Log("MessagesGetDialogs & RequestMainWebView ok")
+		storyView, err := api.MessagesRequestMainWebView(ctx, &tg.MessagesRequestMainWebViewRequest{
+			Peer: &tg.InputPeerUser{UserID: storyBotID}, Bot: &tg.InputUser{UserID: storyBotID}, Platform: "web",
+		})
+		if err != nil || storyView.URL != botAppURL(storyBotID) || storyView.URL == wv.URL {
+			t.Fatalf("story mini app URL: %#v err=%v", storyView, err)
+		}
 		hist, err := api.MessagesGetHistory(ctx, &tg.MessagesGetHistoryRequest{
 			Peer:  &tg.InputPeerChat{ChatID: 11},
 			Limit: 20,

@@ -1,0 +1,5 @@
+Emoji images and English aliases are generated from Telegram Web K revision
+9d427e76a688569596e495ab43873bf05513c45e, the same revision as webk/build.sh.
+https://github.com/TelegramOrg/Telegram-web-k/tree/9d427e76a688569596e495ab43873bf05513c45e/public/assets/img/emoji
+See upstream EMOJI.md for the iamcal/emoji-data image and metadata sources.
+Regenerate with Python and Pillow: python3 scripts/build-emoji.py webk/upstream

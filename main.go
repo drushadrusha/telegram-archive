@@ -223,6 +223,8 @@ func handler(w http.ResponseWriter, r *http.Request) {
 	var out any = true
 	if r.Method == "POST" {
 		switch p {
+		case "/api/stories":
+			out = archiveStoryPage(r.Context(), int(b.ID))
 		case "/api/mtproto/ticket", "/api/mtproto/open", "/api/mtproto/stop":
 			if profileID != "main" {
 				http.NotFound(w, r)
@@ -299,6 +301,8 @@ func handler(w http.ResponseWriter, r *http.Request) {
 		}
 	} else {
 		switch p {
+		case "/api/stories":
+			out = rows("select id,date,caption,key,kind from stories order by date desc,id desc")
 		case "/api/events":
 			w.Header().Set("Content-Type", "text/event-stream")
 			w.Header().Set("X-Accel-Buffering", "no")
@@ -432,6 +436,7 @@ func initDB() {
  PRAGMA user_version=5;
  COMMIT;`)
 	}
+	run(`CREATE TABLE IF NOT EXISTS stories(id INTEGER PRIMARY KEY,date INTEGER,caption TEXT,key TEXT,kind TEXT,raw BLOB);`)
 	seedAuthors()
 
 }

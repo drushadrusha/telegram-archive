@@ -13,6 +13,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -332,10 +333,26 @@ func archiveAppURL() string {
 	return "http://127.0.0.1:8080/"
 }
 
-func archiveBotUser() *tg.User {
-	return &tg.User{
-		ID:             archiveBotID,
-		AccessHash:     archiveBotID,
+const storyBotID int64 = 777000101
+
+func localBot(id int64) bool { return id == archiveBotID || id == storyBotID }
+
+func botAppURL(id int64) string {
+	if id == storyBotID {
+		u, err := url.Parse(archiveAppURL())
+		check(err)
+		q := u.Query()
+		q.Set("app", "stories")
+		u.RawQuery = q.Encode()
+		return u.String()
+	}
+	return archiveAppURL()
+}
+
+func archiveBotUser(id int64) *tg.User {
+	u := &tg.User{
+		ID:             id,
+		AccessHash:     id,
 		Bot:            true,
 		Verified:       true,
 		BotHasMainApp:  true,
@@ -343,32 +360,45 @@ func archiveBotUser() *tg.User {
 		FirstName:      "Archive Manager",
 		Username:       "archive_bot",
 	}
+	if id == storyBotID {
+		u.FirstName = "Story Archive"
+		u.Username = "story_archive_bot"
+	}
+	return u
 }
 
-func archiveBotMessage() *tg.Message {
-	return &tg.Message{
+func archiveBotMessage(id int64) *tg.Message {
+	msg := &tg.Message{
 		ID:      1,
-		PeerID:  &tg.PeerUser{UserID: archiveBotID},
-		FromID:  &tg.PeerUser{UserID: archiveBotID},
+		PeerID:  &tg.PeerUser{UserID: id},
+		FromID:  &tg.PeerUser{UserID: id},
 		Date:    int(time.Now().Unix()),
 		Message: "Open Archive Manager using the button below to connect Telegram, scan and back up chats, manage settings and switch accounts.",
 	}
+	if id == storyBotID {
+		msg.Message = "Open Story Archive to save and browse your profile stories."
+	}
+	return msg
 }
 
-func archiveBotFullUser() *tg.UsersUserFull {
-	appURL := archiveAppURL()
-	bot := archiveBotUser()
+func archiveBotFullUser(id int64) *tg.UsersUserFull {
+	appURL := botAppURL(id)
+	bot := archiveBotUser(id)
+	about, description, button := "Local Telegram Archive Manager Mini App", "Connect Telegram, scan and back up chats, manage storage and switch accounts right inside Telegram Web.", "Manage Archive"
+	if id == storyBotID {
+		about, description, button = bot.FirstName, archiveBotMessage(id).Message, "Open Story Archive"
+	}
 	return &tg.UsersUserFull{
 		FullUser: tg.UserFull{
-			ID:             archiveBotID,
-			About:          "Local Telegram Archive Manager Mini App",
+			ID:             id,
+			About:          about,
 			Settings:       tg.PeerSettings{},
 			NotifySettings: tg.PeerNotifySettings{},
 			BotInfo: tg.BotInfo{
-				UserID:      archiveBotID,
-				Description: "Connect Telegram, scan and back up chats, manage storage and switch accounts right inside Telegram Web.",
+				UserID:      id,
+				Description: description,
 				MenuButton: &tg.BotMenuButton{
-					Text: "Manage Archive",
+					Text: button,
 					URL:  appURL,
 				},
 			},
@@ -377,12 +407,12 @@ func archiveBotFullUser() *tg.UsersUserFull {
 	}
 }
 
-func injectArchiveBotDialog(res bin.Encoder) bin.Encoder {
-	bot := archiveBotUser()
-	msg := archiveBotMessage()
+func injectArchiveBotDialog(res bin.Encoder, id int64) bin.Encoder {
+	bot := archiveBotUser(id)
+	msg := archiveBotMessage(id)
 	dlg := &tg.Dialog{
 		Pinned:     true,
-		Peer:       &tg.PeerUser{UserID: archiveBotID},
+		Peer:       &tg.PeerUser{UserID: id},
 		TopMessage: 1,
 		NotifySettings: tg.PeerNotifySettings{
 			MuteUntil: 2147483647,
@@ -533,22 +563,22 @@ func (w *wsArchiveRPC) OnMessage(s *tgtest.Server, r *tgtest.Request) (err error
 			port = 8080
 		}
 		return s.SendResult(r, &tg.Config{
-			ThisDC:                 archiveDC,
-			Date:                   now,
-			Expires:                now + 3600,
-			MessageLengthMax:       4096,
-			CaptionLengthMax:       4096,
-			ChatSizeMax:            200,
-			MegagroupSizeMax:       200000,
-			ForwardedCountMax:      100,
-			EditTimeLimit:          172800,
-			RevokeTimeLimit:        2147483647,
+			ThisDC:               archiveDC,
+			Date:                 now,
+			Expires:              now + 3600,
+			MessageLengthMax:     4096,
+			CaptionLengthMax:     4096,
+			ChatSizeMax:          200,
+			MegagroupSizeMax:     200000,
+			ForwardedCountMax:    100,
+			EditTimeLimit:        172800,
+			RevokeTimeLimit:      2147483647,
 			RevokePmTimeLimit:    2147483647,
 			OfflineBlurTimeoutMs: 5000,
-			OfflineIdleTimeoutMs:   30000,
-			OnlineCloudTimeoutMs:   300000,
-			NotifyCloudDelayMs:     30000,
-			NotifyDefaultDelayMs:   1500,
+			OfflineIdleTimeoutMs: 30000,
+			OnlineCloudTimeoutMs: 300000,
+			NotifyCloudDelayMs:   30000,
+			NotifyDefaultDelayMs: 1500,
 			DCOptions: []tg.DCOption{{
 				ID:        archiveDC,
 				IPAddress: "127.0.0.1",
@@ -600,7 +630,7 @@ func (w *wsArchiveRPC) OnMessage(s *tgtest.Server, r *tgtest.Request) (err error
 			break
 		}
 		if q.FolderID == 0 && q.OffsetID == 0 && q.OffsetDate == 0 {
-			res = injectArchiveBotDialog(res)
+			res = injectArchiveBotDialog(injectArchiveBotDialog(res, storyBotID), archiveBotID)
 		}
 		if l := w.clientLayer(r.Session.AuthKey.ID); l > 0 && l < 237 {
 			return s.SendResult(r, legacyDialogs{res})
@@ -611,10 +641,10 @@ func (w *wsArchiveRPC) OnMessage(s *tgtest.Server, r *tgtest.Request) (err error
 		if q.Decode(r.Buf) != nil {
 			return tgerr.New(400, "BAD_REQUEST")
 		}
-		if a.peerKey(q.Peer) == fmt.Sprintf("u%d", archiveBotID) {
+		if p, ok := q.Peer.(*tg.InputPeerUser); ok && localBot(p.UserID) {
 			return s.SendResult(r, &tg.MessagesMessages{
-				Messages: []tg.MessageClass{archiveBotMessage()},
-				Users:    []tg.UserClass{archiveBotUser()},
+				Messages: []tg.MessageClass{archiveBotMessage(p.UserID)},
+				Users:    []tg.UserClass{archiveBotUser(p.UserID)},
 			})
 		}
 		result, e = a.history(q)
@@ -657,8 +687,8 @@ func (w *wsArchiveRPC) OnMessage(s *tgtest.Server, r *tgtest.Request) (err error
 			case *tg.InputUserSelf:
 				users = append(users, a.user(a.self))
 			case *tg.InputUser:
-				if v.UserID == archiveBotID {
-					users = append(users, archiveBotUser())
+				if localBot(v.UserID) {
+					users = append(users, archiveBotUser(v.UserID))
 				} else {
 					users = append(users, a.user(v.UserID))
 				}
@@ -699,7 +729,7 @@ func (w *wsArchiveRPC) OnMessage(s *tgtest.Server, r *tgtest.Request) (err error
 			return tgerr.New(400, "BAD_REQUEST")
 		}
 		uid := a.userID(q.ID)
-		if uid <= 0 || uid == archiveBotID {
+		if uid <= 0 || localBot(uid) {
 			return tgerr.New(400, "USER_ID_INVALID")
 		}
 		name := strings.TrimSpace(q.FirstName + " " + q.LastName)
@@ -895,9 +925,45 @@ func (w *wsArchiveRPC) OnMessage(s *tgtest.Server, r *tgtest.Request) (err error
 		result = &tg.ContactsTopPeersNotModified{}
 	case tg.CommunitiesGetJoinedCommunitiesRequestTypeID:
 		result = &tg.MessagesChats{}
-	case tg.MessagesGetFeaturedStickersRequestTypeID:
+	case tg.MessagesGetEmojiStickersRequestTypeID:
+		set, err := a.archivedEmojiSet()
+		if err != nil {
+			return err
+		}
+		list := &tg.MessagesAllStickers{}
+		if set.Set.Count > 0 {
+			list.Sets = []tg.StickerSet{set.Set}
+		}
+		result = list
+	case tg.MessagesGetAllStickersRequestTypeID:
+		result = &tg.MessagesAllStickers{}
+	case tg.MessagesGetRecentStickersRequestTypeID:
+		result = &tg.MessagesRecentStickers{}
+	case tg.MessagesSearchCustomEmojiRequestTypeID:
+		var q tg.MessagesSearchCustomEmojiRequest
+		if q.Decode(r.Buf) != nil {
+			return tgerr.New(400, "BAD_REQUEST")
+		}
+		set, err := a.archivedEmojiSet()
+		if err != nil {
+			return err
+		}
+		list := &tg.EmojiList{}
+		for _, p := range set.Packs {
+			if strings.Contains(q.Emoticon, p.Emoticon) {
+				list.DocumentID = append(list.DocumentID, p.Documents...)
+			}
+		}
+		result = list
+	case tg.MessagesGetEmojiKeywordsDifferenceRequestTypeID:
+		var q tg.MessagesGetEmojiKeywordsDifferenceRequest
+		if q.Decode(r.Buf) != nil {
+			return tgerr.New(400, "BAD_REQUEST")
+		}
+		result = emojiKeywordsDifference(q.LangCode, q.FromVersion)
+	case tg.MessagesGetFeaturedEmojiStickersRequestTypeID, tg.MessagesGetFeaturedStickersRequestTypeID:
 		result = &tg.MessagesFeaturedStickers{}
-	case tg.MessagesGetEmojiGroupsRequestTypeID:
+	case tg.MessagesGetEmojiGroupsRequestTypeID, tg.MessagesGetEmojiStickerGroupsRequestTypeID, tg.MessagesGetEmojiStatusGroupsRequestTypeID, tg.MessagesGetEmojiProfilePhotoGroupsRequestTypeID:
 		result = &tg.MessagesEmojiGroups{}
 	case tg.ContactsGetBirthdaysRequestTypeID:
 		result = &tg.ContactsContactBirthdays{}
@@ -910,6 +976,14 @@ func (w *wsArchiveRPC) OnMessage(s *tgtest.Server, r *tgtest.Request) (err error
 	case tg.StoriesGetAllReadPeerStoriesRequestTypeID:
 		result = &tg.Updates{Date: now, Seq: 1}
 	case tg.MessagesGetStickerSetRequestTypeID:
+		var q tg.MessagesGetStickerSetRequest
+		if q.Decode(r.Buf) != nil {
+			return tgerr.New(400, "BAD_REQUEST")
+		}
+		if set, ok := q.Stickerset.(*tg.InputStickerSetID); ok && set.ID == archiveEmojiSetID {
+			result, e = a.archivedEmojiSet()
+			break
+		}
 		result = &tg.MessagesStickerSet{
 			Set: tg.StickerSet{Title: "Empty", ShortName: "empty"},
 		}
@@ -1004,14 +1078,34 @@ func (w *wsArchiveRPC) OnMessage(s *tgtest.Server, r *tgtest.Request) (err error
 			}
 		}(r.RequestCtx, r.Session, a.archive, wirePeer(chat), q.MsgID, txID, hash)
 		return nil
-	case tg.MessagesRequestWebViewRequestTypeID,
-		tg.MessagesRequestSimpleWebViewRequestTypeID,
-		tg.MessagesRequestMainWebViewRequestTypeID,
-		tg.MessagesRequestAppWebViewRequestTypeID:
-		result = &tg.WebViewResultURL{
-			Fullsize: true,
-			URL:      archiveAppURL(),
+	case tg.MessagesRequestWebViewRequestTypeID:
+		var q tg.MessagesRequestWebViewRequest
+		if q.Decode(r.Buf) != nil {
+			return tgerr.New(400, "BAD_REQUEST")
 		}
+		result = &tg.WebViewResultURL{Fullsize: true, URL: botAppURL(a.userID(q.Bot))}
+	case tg.MessagesRequestSimpleWebViewRequestTypeID:
+		var q tg.MessagesRequestSimpleWebViewRequest
+		if q.Decode(r.Buf) != nil {
+			return tgerr.New(400, "BAD_REQUEST")
+		}
+		result = &tg.WebViewResultURL{Fullsize: true, URL: botAppURL(a.userID(q.Bot))}
+	case tg.MessagesRequestMainWebViewRequestTypeID:
+		var q tg.MessagesRequestMainWebViewRequest
+		if q.Decode(r.Buf) != nil {
+			return tgerr.New(400, "BAD_REQUEST")
+		}
+		result = &tg.WebViewResultURL{Fullsize: true, URL: botAppURL(a.userID(q.Bot))}
+	case tg.MessagesRequestAppWebViewRequestTypeID:
+		var q tg.MessagesRequestAppWebViewRequest
+		if q.Decode(r.Buf) != nil {
+			return tgerr.New(400, "BAD_REQUEST")
+		}
+		id := archiveBotID
+		if app, ok := q.App.(*tg.InputBotAppShortName); ok {
+			id = a.userID(app.BotID)
+		}
+		result = &tg.WebViewResultURL{Fullsize: true, URL: botAppURL(id)}
 	case tg.UsersGetFullUserRequestTypeID:
 		var q tg.UsersGetFullUserRequest
 		if q.Decode(r.Buf) != nil {
@@ -1019,8 +1113,8 @@ func (w *wsArchiveRPC) OnMessage(s *tgtest.Server, r *tgtest.Request) (err error
 		}
 		uid := a.userID(q.ID)
 		var uf *tg.UsersUserFull
-		if uid == archiveBotID {
-			uf = archiveBotFullUser()
+		if localBot(uid) {
+			uf = archiveBotFullUser(uid)
 		} else {
 			var err error
 			uf, err = a.fullUser(uid)
@@ -1369,17 +1463,33 @@ func (a *archiveRPC) appendSavedMessage(text string, replyTo int, entities []tg.
 	if err != nil {
 		return 0, nil, err
 	}
+	var savedEmoji []M
+	for _, entity := range entities {
+		if em, ok := entity.(*tg.MessageEntityCustomEmoji); ok {
+			if doc := a.emoji(em.DocumentID); doc != nil {
+				savedEmoji = append(savedEmoji, M{"type": em.TypeName(), "start": em.Offset, "end": em.Offset + em.Length, "emoji": fmt.Sprint("d", doc.ID), "mime": doc.MimeType})
+			}
+		}
+	}
+	tx, err := wdb.Begin()
+	if err != nil {
+		return 0, nil, err
+	}
+	defer tx.Rollback()
 	var nextID int
-	_ = wdb.QueryRow("select coalesce(max(id),0)+1 from messages where chat=?", selfKey).Scan(&nextID)
+	if err := tx.QueryRow("select coalesce(max(id),0)+1 from messages where chat=?", selfKey).Scan(&nextID); err != nil {
+		return 0, nil, err
+	}
 	now := int(time.Now().Unix())
 	m := Message{
-		ID:     nextID,
-		Chat:   selfKey,
-		Date:   now,
-		Out:    true,
-		Text:   text,
-		Reply:  replyTo,
-		Sender: selfKey,
+		Entities: savedEmoji,
+		ID:       nextID,
+		Chat:     selfKey,
+		Date:     now,
+		Out:      true,
+		Text:     text,
+		Reply:    replyTo,
+		Sender:   selfKey,
 	}
 	wire := &tg.Message{
 		ID:       nextID,
@@ -1400,7 +1510,15 @@ func (a *archiveRPC) appendSavedMessage(text string, replyTo int, entities []tg.
 	if err != nil {
 		return 0, nil, err
 	}
-	if _, err := wdb.Exec(`insert into messages(chat,id,date,body,text,raw,layer) values(?,?,?,?,?,?,237)`, selfKey, nextID, now, string(body), text, raw); err != nil {
+	if _, err := tx.Exec(`insert into messages(chat,id,date,body,text,raw,layer) values(?,?,?,?,?,?,237)`, selfKey, nextID, now, string(body), text, raw); err != nil {
+		return 0, nil, err
+	}
+	for _, emoji := range savedEmoji {
+		if _, err := tx.Exec("insert or ignore into refs(chat,id,key) values(?,?,?)", selfKey, nextID, emoji["emoji"]); err != nil {
+			return 0, nil, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
 		return 0, nil, err
 	}
 	a.cache.mu.Lock()

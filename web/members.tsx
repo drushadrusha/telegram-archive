@@ -1,3 +1,4 @@
+import { emojiText } from "./emoji";
 import { Loading } from "./loading";
 import { base } from "./api";
 import React, { createContext, useEffect, useMemo, useState } from "react";
@@ -136,7 +137,7 @@ export function MemberList({
       <Portrait p={p} />
       <span>
         <b>
-          {p.name}
+          {emojiText(p.name)}
           {p.self ? " (you)" : ""}
         </b>
         <small>
@@ -311,7 +312,7 @@ export function Profile({
     <div className="profile memberProfile">
       <Portrait p={p} />
       <h2>
-        {p.name}
+        {emojiText(p.name)}
         {p.self ? " (you)" : ""}
       </h2>
       <small>
@@ -369,7 +370,7 @@ export function Profile({
           {links.map((c) => (
             <button className="chat" key={c.id} onClick={() => openChat(c.id)}>
               <span>
-                <b>{c.title}</b>
+                <b>{emojiText(c.title)}</b>
                 <small>{c.role}</small>
               </span>
               ›

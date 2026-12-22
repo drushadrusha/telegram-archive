@@ -30,6 +30,20 @@ def change(file, marker, replacement):
     assert source.count(marker) == 1, f"{file}: marker not unique/found: {marker!r}"
     path.write_text(source.replace(marker, replacement))
 
+# Draw Unicode emoji using Web K's bundled images on every platform.
+change(
+    "src/environment/emojiSupport.ts",
+    "const IS_EMOJI_SUPPORTED = navigator.userAgent.search(/OS X|iPhone|iPad|iOS/i) !== -1/*  && false *//*  || true */;",
+    "const IS_EMOJI_SUPPORTED = false;",
+)
+
+# A group icon may refer to a custom emoji outside the local archive.
+change(
+    "src/components/emoticonsDropdown/search.tsx",
+    "if(props.type !== 'stickers' && group._ === 'emojiGroupPremium') {",
+    "if(!document || (props.type !== 'stickers' && group._ === 'emojiGroupPremium')) {",
+)
+
 # Use local WebSocket MTProto endpoint directly (no HTTP bridge).
 change(
     "src/lib/mtproto/dcConfigurator.ts",

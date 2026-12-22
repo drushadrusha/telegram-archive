@@ -1,3 +1,4 @@
+import { emojiText } from "./emoji";
 import { useEffect, useState, useRef, useLayoutEffect } from "react";
 import { ArrowLeft, Monitor, Search, Unplug, Radio } from "lucide-react";
 import { api, base, profile, day, warn, type Chat, type Msg } from "./api";
@@ -154,8 +155,8 @@ export function Reader() {
               >
                 <Avatar c={c} />
                 <span>
-                  <b>{c.title}</b>
-                  <small>{c.snippet || "No text"}</small>
+                  <b>{emojiText(c.title)}</b>
+                  <small>{emojiText(c.snippet || "No text")}</small>
                 </span>
                 {c.date && <small>{day(c.date)}</small>}
               </button>
@@ -233,7 +234,7 @@ function Thread({ chat, back }: { chat: Chat; back: () => void }) {
         </button>
         <Avatar c={chat} />
         <div className="clip">
-          <b>{chat.title}</b>
+          <b>{emojiText(chat.title)}</b>
           <small style={{ display: "block" }}>MTProto · Read only</small>
         </div>
       </header>

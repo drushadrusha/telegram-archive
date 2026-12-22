@@ -1470,3 +1470,23 @@ audio {
 .accountActions .primary {
   margin-top: 0;
 }
+
+.storyMedia {
+  display: block;
+  width: 100%;
+  max-height: 65vh;
+  object-fit: contain;
+  margin-top: 0.75rem;
+}
+
+.unicodeEmoji {
+  display: inline-block;
+  vertical-align: -0.18em;
+  width: 1.22em;
+  height: 1.22em;
+  line-height: 1;
+  background-size: 1600% 1600%;
+  background-repeat: no-repeat;
+  color: transparent;
+  overflow: hidden;
+}

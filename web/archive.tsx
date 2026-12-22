@@ -1,3 +1,4 @@
+import { emojiText } from "./emoji";
 import { Actions, Alias } from "./controls";
 import { Loading } from "./loading";
 import { base, reader } from "./api";
@@ -198,7 +199,7 @@ export function Conversation({
             >
               <Avatar c={chat} />
               <span className="clip">
-                <b>{chat.title}</b>
+                <b>{emojiText(chat.title)}</b>
                 <small>
                   {chat.count?.toLocaleString("en")} messages
                   {roster.group &&
@@ -333,7 +334,7 @@ export function Conversation({
               <>
                 <div className="profile">
                   <Avatar c={chat} />
-                  <h2>{chat.title}</h2>
+                  <h2>{emojiText(chat.title)}</h2>
                   <small>{chat.kind}</small>
                   {chat.kind === "Private" && (
                     <Alias id={chat.id} name={chat.title} alias={chat.alias} />
@@ -608,8 +609,12 @@ export function Bubble({
     return (
       <div className={"event " + (highlight ? "highlight" : "")}>
         <div className="eventText" title={time(m.Date)}>
-          {people ? <button onClick={open}>{label}</button> : <b>{label}</b>}{" "}
-          {m.Service}
+          {people ? (
+            <button onClick={open}>{emojiText(label)}</button>
+          ) : (
+            <b>{emojiText(label)}</b>
+          )}{" "}
+          {emojiText(m.Service)}
           {m.Reply > 0 && (
             <button onClick={() => jump(m.Reply)}>View message</button>
           )}
@@ -659,7 +664,7 @@ export function Bubble({
                   color: `color-mix(in srgb, ${color(sender.id)} 63%, var(--ink))`,
                 }}
               >
-                {label}
+                {emojiText(label)}
                 {sender.username && <span>@{sender.username}</span>}
               </button>
             )
@@ -672,17 +677,19 @@ export function Bubble({
                   color: `color-mix(in srgb, ${color(m.Sender)} 63%, var(--ink))`,
                 }}
               >
-                {m.Author}
+                {emojiText(m.Author)}
               </strong>
             )}
-        {m.Forward && <strong>↪ {m.Forward}</strong>}
+        {m.Forward && <strong>↪ {emojiText(m.Forward)}</strong>}
         {m.Topic > 0 && (
           <button onClick={() => jump(m.Topic)}>Topic #{m.Topic}</button>
         )}
         {m.Reply > 0 && (
           <button className="reply" onClick={() => jump(m.Reply)}>
             ↩{" "}
-            {items.find((v) => v.ID === m.Reply)?.Text || "Message #" + m.Reply}
+            {emojiText(
+              items.find((v) => v.ID === m.Reply)?.Text || "Message #" + m.Reply,
+            )}
           </button>
         )}
         {m.Assets && (
@@ -710,7 +717,7 @@ export function Bubble({
         <Rich m={m} />
         {m.Reactions?.map((r, i) => (
           <span className="reaction" key={i}>
-            {r}
+            {emojiText(r)}
           </span>
         ))}
         {live || reader ? (

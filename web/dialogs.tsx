@@ -1,3 +1,4 @@
+import { emojiText } from "./emoji";
 import { Loading } from "./loading";
 import { base } from "./api";
 import { usePosition, ToBottom } from "./position";
@@ -206,8 +207,8 @@ export function DialogList({
               <button className="chat" onClick={() => d.select(c.id)}>
                 <Photo c={c} key={c.photo || c.id} />
                 <span>
-                  <b>{c.title}</b>
-                  <small>{c.snippet || c.kind}</small>
+                  <b>{emojiText(c.title)}</b>
+                  <small>{emojiText(c.snippet || c.kind)}</small>
                   <small
                     className={
                       "backupLabel " +
@@ -344,7 +345,7 @@ export function LiveChat({
         </button>
         <Photo c={chat} key={chat.photo || chat.id} />
         <span className="clip flex">
-          <b>{chat.title}</b>
+          <b>{emojiText(chat.title)}</b>
           <small>
             {chat.kind} · {backupLabel(chat)}
           </small>
