@@ -10,7 +10,7 @@ RUN curl -fsSL --retry 3 'https://huggingface.co/ggerganov/whisper.cpp/resolve/m
 FROM node:24-bookworm-slim AS ui
 WORKDIR /web
 COPY web/package*.json ./
-RUN npm ci --legacy-peer-deps
+RUN npm ci
 COPY web .
 RUN npx tsc --noEmit && npx vite build
 

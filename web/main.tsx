@@ -1,5 +1,4 @@
 import { Reader, MTSettings } from "./reader";
-import { MiniApp } from "./miniapp";
 import { reader } from "./api";
 import { Loading } from "./loading";
 import { Accounts, Modal } from "./controls";
@@ -558,7 +557,6 @@ document.addEventListener(
   },
   true,
 );
-const isMiniApp = new URLSearchParams(location.search).has("miniapp");
 createRoot(document.getElementById("root")!).render(
-  reader ? <Reader /> : isMiniApp ? <MiniApp /> : <App />,
+  reader ? <Reader /> : <App />,
 );
