@@ -341,7 +341,7 @@ function Importer({
             <AccountsView
               accounts={accounts}
               online={online}
-              title={isStories ? "Story Archive" : "Archive Importer"}
+              title={isStories ? "Story Archive" : "Chat Archive"}
               subtitle={
                 isStories
                   ? "Select a Telegram account to archive stories."
@@ -482,7 +482,7 @@ function Importer({
 function AccountsView({
   accounts,
   online,
-  title = "Archive Importer",
+  title = "Chat Archive",
   subtitle = "Select a Telegram account to archive chats.",
   icon = <Archive />,
   onSelect,

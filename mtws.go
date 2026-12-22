@@ -465,7 +465,7 @@ func archiveBotUser(id int64) *tg.User {
 		Verified:       true,
 		BotHasMainApp:  true,
 		BotInfoVersion: 1,
-		FirstName:      "Archive Manager",
+		FirstName:      "Chat Archive",
 		Username:       "archive_bot",
 	}
 	if id == storyBotID {
@@ -481,7 +481,7 @@ func archiveBotMessage(id int64) *tg.Message {
 		PeerID:  &tg.PeerUser{UserID: id},
 		FromID:  &tg.PeerUser{UserID: id},
 		Date:    int(time.Now().Unix()),
-		Message: "Open Archive Manager using the button below to connect Telegram, scan and back up chats, manage settings and switch accounts.",
+		Message: "Open Chat Archive using the button below to connect Telegram, scan and back up chats, manage settings and switch accounts.",
 	}
 	if id == storyBotID {
 		msg.Message = "Open Story Archive to save and browse your profile stories."
@@ -492,7 +492,7 @@ func archiveBotMessage(id int64) *tg.Message {
 func archiveBotFullUser(id int64) *tg.UsersUserFull {
 	appURL := botAppURL(id)
 	bot := archiveBotUser(id)
-	about, description, button := "Local Telegram Archive Manager Mini App", "Connect Telegram, scan and back up chats, manage storage and switch accounts right inside Telegram Web.", "Manage Archive"
+	about, description, button := "Local Telegram Chat Archive Mini App", "Connect Telegram, scan and back up chats, manage storage and switch accounts right inside Telegram Web.", "Open Chat Archive"
 	if id == storyBotID {
 		about, description, button = bot.FirstName, archiveBotMessage(id).Message, "Open Story Archive"
 	}

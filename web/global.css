@@ -1636,11 +1636,11 @@ audio {
 
 .storyScroll {
   flex: 1;
-  padding: 10px;
+  padding: 0;
 }
 
 .storyStatus {
-  margin: 0 4px 8px;
+  margin: 12px 8px;
   font-size: 0.86rem;
   color: var(--dim);
   text-align: center;
@@ -1649,27 +1649,33 @@ audio {
 .storyGrid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 6px;
+  gap: 0;
 }
 
 .storyTile {
   position: relative;
-  border-radius: 12px;
+  border-radius: 0;
   overflow: hidden;
-  border: 1px solid var(--edge);
+  border: 0;
   background: var(--hover);
-  transition: box-shadow 0.15s ease;
 }
 
 .storyTile.is-selected {
   box-shadow: inset 0 0 0 3px var(--blue);
-  border-color: var(--blue);
 }
 
 .storyTile.is-selected .storyTileBtn img,
 .storyTile.is-selected .storyTileBtn video {
-  transform: scale(0.95);
-  border-radius: 8px;
+  transform: scale(0.92);
+  border-radius: 0;
+}
+
+.storySentinel {
+  min-height: 24px;
+  padding: 12px;
+  text-align: center;
+  font-size: 0.84rem;
+  color: var(--dim);
 }
 
 .storyTile.is-imported .storyTileBtn img,

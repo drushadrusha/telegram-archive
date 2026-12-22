@@ -17,7 +17,7 @@ func storyClient() *telegram.Client {
 	live.Lock()
 	defer live.Unlock()
 	if live.client == nil || live.state != "ready" && live.state != "loading" {
-		panic("Connect the Telegram account in Archive Manager first.")
+		panic("Connect the Telegram account in Chat Archive first.")
 	}
 	return live.client
 }

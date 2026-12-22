@@ -190,8 +190,12 @@ export function StoryArchivePanel({
   const [preview, show] = useState<Story | null>(null);
   const [next, page] = useState(0);
   const [busy, wait] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [message, status] = useState("");
   const [tab, switchTab] = useState<"account" | "archive">("account");
+  const sentinelRef = useRef<HTMLDivElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const loadingRef = useRef(false);
 
   const savedIds = useMemo(() => new Set(saved.map((s) => s.id)), [saved]);
   const isImported = (s: Story) => Boolean(s.saved || savedIds.has(s.id));
@@ -206,7 +210,61 @@ export function StoryArchivePanel({
           ]
         : data.stories,
     );
-    page(data.next);
+    const nextCursor = data.next > 0 && data.next !== offset ? data.next : 0;
+    page(nextCursor);
+    return { stories: data.stories, next: nextCursor };
+  }
+
+  async function loadMore() {
+    if (loadingRef.current || busy || next <= 0) return;
+    loadingRef.current = true;
+    setLoadingMore(true);
+    try {
+      await load(next);
+    } catch (e) {
+      status((e as Error).message);
+    } finally {
+      loadingRef.current = false;
+      setLoadingMore(false);
+    }
+  }
+
+  async function selectAll() {
+    if (busy || loadingRef.current) return;
+    wait(true);
+    loadingRef.current = true;
+    try {
+      const merged = new Map<number, Story>();
+      for (const s of live) merged.set(s.id, s);
+      let cursor = next;
+      let guard = 0;
+      while (cursor > 0 && guard < 100) {
+        guard++;
+        status(`Loading all stories… (${merged.size})`);
+        const data = await api<Page>("stories/account?offset=" + cursor);
+        for (const s of data.stories) merged.set(s.id, s);
+        const nextCursor =
+          data.next > 0 && data.next !== cursor && data.stories.length > 0
+            ? data.next
+            : 0;
+        cursor = nextCursor;
+      }
+      const allStories = Array.from(merged.values()).sort(
+        (a, b) => b.id - a.id,
+      );
+      setLive(allStories);
+      page(cursor);
+      const ids = allStories
+        .filter((s) => !s.saved && !savedIds.has(s.id))
+        .map((s) => s.id);
+      select(ids);
+      status("");
+    } catch (e) {
+      status((e as Error).message);
+    } finally {
+      loadingRef.current = false;
+      wait(false);
+    }
   }
 
   useEffect(() => {
@@ -232,12 +290,32 @@ export function StoryArchivePanel({
     select((old) => old.filter((id) => !savedIds.has(id)));
   }, [savedIds]);
 
+  // Auto-load next page when scrolling near the bottom
+  useEffect(() => {
+    if (tab !== "account" || !connected || next <= 0) return;
+    const node = sentinelRef.current;
+    const root = scrollRef.current;
+    if (!node || !root) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          void loadMore();
+        }
+      },
+      { root, rootMargin: "400px 0px" },
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [tab, connected, next, busy, live.length]);
+
   const selectableIds = useMemo(
     () => live.filter((s) => !isImported(s)).map((s) => s.id),
     [live, savedIds],
   );
   const allSelected =
-    selectableIds.length > 0 && selected.length === selectableIds.length;
+    next === 0 &&
+    selectableIds.length > 0 &&
+    selected.length === selectableIds.length;
 
   async function saveIDs(ids: number[]) {
     const todo = ids.filter((id) => !savedIds.has(id));
@@ -292,18 +370,18 @@ export function StoryArchivePanel({
         {tab === "account" && connected && live.length > 0 && (
           <div className="storySelectBar">
             <span className="storySelectInfo">
-              {selectableIds.length === 0
-                ? "All loaded stories are archived"
+              {selectableIds.length === 0 && next === 0
+                ? "All stories are archived"
                 : selected.length > 0
-                  ? `${selected.length} of ${selectableIds.length} selected`
-                  : `${selectableIds.length} available to archive`}
+                  ? `${selected.length} selected${next > 0 ? "" : ` of ${selectableIds.length}`}`
+                  : `${selectableIds.length}${next > 0 ? "+" : ""} available`}
             </span>
             <div className="storySelectActions">
               <button
                 type="button"
                 className="storyTextBtn"
-                disabled={busy || selectableIds.length === 0 || allSelected}
-                onClick={() => select(selectableIds)}
+                disabled={busy || (next === 0 && selectableIds.length === 0) || allSelected}
+                onClick={() => void selectAll()}
               >
                 Select all
               </button>
@@ -319,14 +397,14 @@ export function StoryArchivePanel({
           </div>
         )}
 
-        <div className="importerScroll storyScroll">
+        <div className="importerScroll storyScroll" ref={scrollRef}>
           {(message || (busy && !list.length) || (!connected && tab === "account") || (!busy && !list.length)) && (
             <p className="storyStatus" role="status">
               {message ||
                 (busy
                   ? "Loading stories…"
                   : !connected
-                    ? "Connect Telegram in Archive Manager to browse your account."
+                    ? "Connect Telegram in Chat Archive to browse your account."
                     : "No stories here yet.")}
             </p>
           )}
@@ -418,7 +496,12 @@ export function StoryArchivePanel({
             })}
           </div>
 
-          {tab === "account" && connected && (next > 0 || !list.length) && (
+          {tab === "account" && connected && next > 0 && (
+            <div className="storySentinel" ref={sentinelRef}>
+              {loadingMore ? "Loading more stories…" : ""}
+            </div>
+          )}
+          {tab === "account" && connected && !list.length && !busy && (
             <div className="storyLoadMoreWrap">
               <button
                 className="storyLoadMoreBtn"
@@ -426,12 +509,12 @@ export function StoryArchivePanel({
                 onClick={() => {
                   wait(true);
                   status("");
-                  load(next)
+                  load(0)
                     .catch((e) => status(e.message))
                     .finally(() => wait(false));
                 }}
               >
-                {busy ? "Loading…" : next ? "Load more stories" : "Refresh"}
+                Refresh
               </button>
             </div>
           )}
