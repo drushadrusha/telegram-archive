@@ -1,3 +1,4 @@
+import { emojiText } from "./emoji";
 import React, { useEffect, useState } from "react";
 import { api, base, profile } from "./api";
 
@@ -110,7 +111,7 @@ export function StoryArchive({
                   src={base + "media/" + s.key}
                 />
               )}
-              {s.caption && <p>{s.caption}</p>}
+              {s.caption && <p>{emojiText(s.caption)}</p>}
             </article>
           ))}
         </div>

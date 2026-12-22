@@ -148,3 +148,7 @@ Stop the separate frontend with `docker compose stop webk`. The optional web/web
 ### Profile stories
 
 Open the pinned **Story Archive** bot in the local Telegram Web client and launch its mini app. Select the local account and press **Archive my stories**. The account must first be connected in Archive Manager. Keep the app open during the sync. Photos, videos, dates and captions are saved in that account’s local archive. You can reopen the mini app to browse saved stories after disconnecting Telegram. Run the sync again to pick up new stories and edits.
+
+### Emoji
+
+In the local Telegram Web client, open Saved Messages and use the smile button to insert emoji. The picker uses Web K’s bundled artwork and an offline English keyword index. Custom emoji saved with archived messages are available in the Archived emoji set. The archive viewer and Story Archive also use the bundled artwork for Unicode emoji in message text and story captions.

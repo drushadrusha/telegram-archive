@@ -1,3 +1,4 @@
+import { emojiText } from "./emoji";
 import { base, reader } from "./api";
 import { createPortal } from "react-dom";
 import React, { useState, useEffect, useRef } from "react";
@@ -63,7 +64,7 @@ export function Rich({ m }: { m: Msg }) {
       {parts.slice(1).map((end, i) => {
         const start = parts[i],
           text = m.Text.slice(start, end);
-        let el: React.ReactNode = text;
+        let el: React.ReactNode = emojiText(text);
         for (const e of es.filter((e) => e.start <= start && e.end >= end)) {
           const t = e.type.toLowerCase();
           if (e.emoji && !reader)
@@ -352,7 +353,7 @@ export function Media({ a }: { a: Asset }) {
   if (a.Skipped)
     return (
       <small className="excludedFile">
-        {a.Name || a.Kind} · Not included in backup
+        {emojiText(a.Name || a.Kind)} · Not included in backup
       </small>
     );
   return (

@@ -559,22 +559,22 @@ func (w *wsArchiveRPC) OnMessage(s *tgtest.Server, r *tgtest.Request) (err error
 			port = 8080
 		}
 		return s.SendResult(r, &tg.Config{
-			ThisDC:                 archiveDC,
-			Date:                   now,
-			Expires:                now + 3600,
-			MessageLengthMax:       4096,
-			CaptionLengthMax:       4096,
-			ChatSizeMax:            200,
-			MegagroupSizeMax:       200000,
-			ForwardedCountMax:      100,
-			EditTimeLimit:          172800,
-			RevokeTimeLimit:        2147483647,
+			ThisDC:               archiveDC,
+			Date:                 now,
+			Expires:              now + 3600,
+			MessageLengthMax:     4096,
+			CaptionLengthMax:     4096,
+			ChatSizeMax:          200,
+			MegagroupSizeMax:     200000,
+			ForwardedCountMax:    100,
+			EditTimeLimit:        172800,
+			RevokeTimeLimit:      2147483647,
 			RevokePmTimeLimit:    2147483647,
 			OfflineBlurTimeoutMs: 5000,
-			OfflineIdleTimeoutMs:   30000,
-			OnlineCloudTimeoutMs:   300000,
-			NotifyCloudDelayMs:     30000,
-			NotifyDefaultDelayMs:   1500,
+			OfflineIdleTimeoutMs: 30000,
+			OnlineCloudTimeoutMs: 300000,
+			NotifyCloudDelayMs:   30000,
+			NotifyDefaultDelayMs: 1500,
 			DCOptions: []tg.DCOption{{
 				ID:        archiveDC,
 				IPAddress: "127.0.0.1",
@@ -894,9 +894,45 @@ func (w *wsArchiveRPC) OnMessage(s *tgtest.Server, r *tgtest.Request) (err error
 		result = &tg.ContactsTopPeersNotModified{}
 	case tg.CommunitiesGetJoinedCommunitiesRequestTypeID:
 		result = &tg.MessagesChats{}
-	case tg.MessagesGetFeaturedStickersRequestTypeID:
+	case tg.MessagesGetEmojiStickersRequestTypeID:
+		set, err := a.archivedEmojiSet()
+		if err != nil {
+			return err
+		}
+		list := &tg.MessagesAllStickers{}
+		if set.Set.Count > 0 {
+			list.Sets = []tg.StickerSet{set.Set}
+		}
+		result = list
+	case tg.MessagesGetAllStickersRequestTypeID:
+		result = &tg.MessagesAllStickers{}
+	case tg.MessagesGetRecentStickersRequestTypeID:
+		result = &tg.MessagesRecentStickers{}
+	case tg.MessagesSearchCustomEmojiRequestTypeID:
+		var q tg.MessagesSearchCustomEmojiRequest
+		if q.Decode(r.Buf) != nil {
+			return tgerr.New(400, "BAD_REQUEST")
+		}
+		set, err := a.archivedEmojiSet()
+		if err != nil {
+			return err
+		}
+		list := &tg.EmojiList{}
+		for _, p := range set.Packs {
+			if strings.Contains(q.Emoticon, p.Emoticon) {
+				list.DocumentID = append(list.DocumentID, p.Documents...)
+			}
+		}
+		result = list
+	case tg.MessagesGetEmojiKeywordsDifferenceRequestTypeID:
+		var q tg.MessagesGetEmojiKeywordsDifferenceRequest
+		if q.Decode(r.Buf) != nil {
+			return tgerr.New(400, "BAD_REQUEST")
+		}
+		result = emojiKeywordsDifference(q.LangCode, q.FromVersion)
+	case tg.MessagesGetFeaturedEmojiStickersRequestTypeID, tg.MessagesGetFeaturedStickersRequestTypeID:
 		result = &tg.MessagesFeaturedStickers{}
-	case tg.MessagesGetEmojiGroupsRequestTypeID:
+	case tg.MessagesGetEmojiGroupsRequestTypeID, tg.MessagesGetEmojiStickerGroupsRequestTypeID, tg.MessagesGetEmojiStatusGroupsRequestTypeID, tg.MessagesGetEmojiProfilePhotoGroupsRequestTypeID:
 		result = &tg.MessagesEmojiGroups{}
 	case tg.ContactsGetBirthdaysRequestTypeID:
 		result = &tg.ContactsContactBirthdays{}
@@ -909,6 +945,14 @@ func (w *wsArchiveRPC) OnMessage(s *tgtest.Server, r *tgtest.Request) (err error
 	case tg.StoriesGetAllReadPeerStoriesRequestTypeID:
 		result = &tg.Updates{Date: now, Seq: 1}
 	case tg.MessagesGetStickerSetRequestTypeID:
+		var q tg.MessagesGetStickerSetRequest
+		if q.Decode(r.Buf) != nil {
+			return tgerr.New(400, "BAD_REQUEST")
+		}
+		if set, ok := q.Stickerset.(*tg.InputStickerSetID); ok && set.ID == archiveEmojiSetID {
+			result, e = a.archivedEmojiSet()
+			break
+		}
 		result = &tg.MessagesStickerSet{
 			Set: tg.StickerSet{Title: "Empty", ShortName: "empty"},
 		}
@@ -1355,17 +1399,33 @@ func (a *archiveRPC) appendSavedMessage(text string, replyTo int, entities []tg.
 	if err != nil {
 		return 0, nil, err
 	}
+	var savedEmoji []M
+	for _, entity := range entities {
+		if em, ok := entity.(*tg.MessageEntityCustomEmoji); ok {
+			if doc := a.emoji(em.DocumentID); doc != nil {
+				savedEmoji = append(savedEmoji, M{"type": em.TypeName(), "start": em.Offset, "end": em.Offset + em.Length, "emoji": fmt.Sprint("d", doc.ID), "mime": doc.MimeType})
+			}
+		}
+	}
+	tx, err := wdb.Begin()
+	if err != nil {
+		return 0, nil, err
+	}
+	defer tx.Rollback()
 	var nextID int
-	_ = wdb.QueryRow("select coalesce(max(id),0)+1 from messages where chat=?", selfKey).Scan(&nextID)
+	if err := tx.QueryRow("select coalesce(max(id),0)+1 from messages where chat=?", selfKey).Scan(&nextID); err != nil {
+		return 0, nil, err
+	}
 	now := int(time.Now().Unix())
 	m := Message{
-		ID:     nextID,
-		Chat:   selfKey,
-		Date:   now,
-		Out:    true,
-		Text:   text,
-		Reply:  replyTo,
-		Sender: selfKey,
+		Entities: savedEmoji,
+		ID:       nextID,
+		Chat:     selfKey,
+		Date:     now,
+		Out:      true,
+		Text:     text,
+		Reply:    replyTo,
+		Sender:   selfKey,
 	}
 	wire := &tg.Message{
 		ID:       nextID,
@@ -1386,7 +1446,15 @@ func (a *archiveRPC) appendSavedMessage(text string, replyTo int, entities []tg.
 	if err != nil {
 		return 0, nil, err
 	}
-	if _, err := wdb.Exec(`insert into messages(chat,id,date,body,text,raw,layer) values(?,?,?,?,?,?,237)`, selfKey, nextID, now, string(body), text, raw); err != nil {
+	if _, err := tx.Exec(`insert into messages(chat,id,date,body,text,raw,layer) values(?,?,?,?,?,?,237)`, selfKey, nextID, now, string(body), text, raw); err != nil {
+		return 0, nil, err
+	}
+	for _, emoji := range savedEmoji {
+		if _, err := tx.Exec("insert or ignore into refs(chat,id,key) values(?,?,?)", selfKey, nextID, emoji["emoji"]); err != nil {
+			return 0, nil, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
 		return 0, nil, err
 	}
 	a.cache.mu.Lock()

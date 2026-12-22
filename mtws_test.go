@@ -115,6 +115,18 @@ func TestArchiveWebSocketMTProto(t *testing.T) {
 		if !ok || len(cc.Contacts) != 1 || cc.Contacts[0].UserID != 14 {
 			t.Fatalf("expected 1 archived contact (u14), got %#v", contacts)
 		}
+		sets, err := api.MessagesGetEmojiStickers(ctx, 0)
+		if _, ok := sets.(*tg.MessagesAllStickers); err != nil || !ok {
+			t.Fatalf("emoji picker packs: %T, %v", sets, err)
+		}
+		words, err := api.MessagesGetEmojiKeywordsDifference(ctx, &tg.MessagesGetEmojiKeywordsDifferenceRequest{LangCode: "en"})
+		if err != nil || len(words.Keywords) == 0 {
+			t.Fatalf("emoji search keywords: %v", err)
+		}
+		update, err := api.MessagesGetEmojiKeywordsDifference(ctx, &tg.MessagesGetEmojiKeywordsDifferenceRequest{LangCode: "en", FromVersion: words.Version})
+		if err != nil || len(update.Keywords) != 0 {
+			t.Fatalf("emoji keyword update: %v", err)
+		}
 		t.Log("bootstrap RPCs ok")
 		dialogs, err := api.MessagesGetDialogs(ctx, &tg.MessagesGetDialogsRequest{
 			OffsetPeer: &tg.InputPeerEmpty{},
