@@ -451,19 +451,6 @@ func initDB() {
 }
 func main() {
 	syscall.Umask(0077)
-	if len(os.Args) == 3 && os.Args[1] == "--webk" {
-		log.Fatal(serveWebK(os.Args[2]))
-	}
-	if len(os.Args) > 1 && os.Args[1] == "--reader" {
-		addr := "127.0.0.1:17300"
-		if len(os.Args) > 2 {
-			addr = os.Args[2]
-		}
-		if err := runReader(addr); err != nil {
-			log.Fatal(err)
-		}
-		return
-	}
 	if len(os.Args) == 4 && os.Args[1] == "--profile" {
 		serveProfile()
 		return
@@ -472,6 +459,8 @@ func main() {
 	initProfiles()
 	go speechWorker()
 	startTelegram()
+	api := http.HandlerFunc(handler)
+	startWebKServer(api)
 	log.Print("Local Archive listening on :8080")
-	check((&http.Server{Addr: ":8080", Handler: http.HandlerFunc(handler), ReadHeaderTimeout: 10 * time.Second}).ListenAndServe())
+	check((&http.Server{Addr: ":8080", Handler: api, ReadHeaderTimeout: 10 * time.Second}).ListenAndServe())
 }

@@ -1,27 +1,16 @@
 package main
 
 import (
+	"log"
 	"net/http"
-	"net/http/httputil"
-	"net/url"
 	"os"
 	"strings"
 	"time"
 )
 
-func serveWebK(_ string) error {
+func webKHandler(apiHandler http.Handler) http.Handler {
 	files := http.FileServer(http.Dir("webk/upstream/dist"))
-	wsTarget := &url.URL{Scheme: "http", Host: "127.0.0.1:8080"}
-	if os.Getenv("READER_DOCKER") == "1" {
-		wsTarget.Host = "archive:8080"
-	}
-	wsProxy := httputil.NewSingleHostReverseProxy(wsTarget)
-	bind := "127.0.0.1:8091"
-	if os.Getenv("READER_DOCKER") == "1" {
-		bind = ":8091"
-	}
-	srv := http.Server{Addr: bind, ReadHeaderTimeout: 5 * time.Second}
-	srv.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p := r.URL.Path
 		if p == "/" || strings.HasSuffix(p, ".html") || strings.HasSuffix(p, ".webmanifest") {
 			w.Header().Set("Cache-Control", "no-store")
@@ -40,10 +29,30 @@ func serveWebK(_ string) error {
 			return
 		}
 		if p == "/apiws" || strings.HasPrefix(p, "/api/") {
-			wsProxy.ServeHTTP(w, r)
+			apiHandler.ServeHTTP(w, r)
 			return
 		}
 		files.ServeHTTP(w, r)
 	})
-	return srv.ListenAndServe()
+}
+
+func startWebKServer(apiHandler http.Handler) {
+	if st, err := os.Stat("webk/upstream/dist"); err != nil || !st.IsDir() {
+		return
+	}
+	bind := ":8091"
+	if os.Getenv("WEBK_LISTEN") != "" {
+		bind = os.Getenv("WEBK_LISTEN")
+	}
+	srv := &http.Server{
+		Addr:              bind,
+		Handler:           webKHandler(apiHandler),
+		ReadHeaderTimeout: 5 * time.Second,
+	}
+	go func() {
+		log.Printf("Telegram Web K listening on %s", bind)
+		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+			log.Printf("webk server error: %v", err)
+		}
+	}()
 }
