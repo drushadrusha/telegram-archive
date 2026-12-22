@@ -32,7 +32,6 @@ const schema = `
 CREATE TABLE IF NOT EXISTS settings(k TEXT PRIMARY KEY,v TEXT);
 CREATE TABLE IF NOT EXISTS chats(id TEXT PRIMARY KEY,title TEXT,kind TEXT,peer BLOB,raw BLOB,layer INTEGER,visible INTEGER DEFAULT 0,archived INTEGER DEFAULT 0,avatar TEXT,folder INTEGER);
 CREATE TABLE IF NOT EXISTS people(id TEXT PRIMARY KEY,name TEXT,raw BLOB,layer INTEGER);
-CREATE TABLE IF NOT EXISTS stories(id INTEGER PRIMARY KEY,date INTEGER,caption TEXT,key TEXT,kind TEXT,raw BLOB);
 CREATE TABLE IF NOT EXISTS jobs(id INTEGER PRIMARY KEY,state TEXT,phase TEXT,selected TEXT,full INTEGER,created INTEGER,takeout INTEGER DEFAULT 0,issue TEXT DEFAULT '',estimate TEXT,progress INTEGER DEFAULT 0);
 CREATE TABLE IF NOT EXISTS stage(chat TEXT,id INTEGER,date INTEGER,body TEXT,text TEXT,raw BLOB,layer INTEGER,PRIMARY KEY(chat,id));
 CREATE TABLE IF NOT EXISTS messages(chat TEXT,id INTEGER,date INTEGER,body TEXT,text TEXT,raw BLOB,layer INTEGER,PRIMARY KEY(chat,id));
@@ -437,6 +436,7 @@ func initDB() {
  PRAGMA user_version=5;
  COMMIT;`)
 	}
+	run(`CREATE TABLE IF NOT EXISTS stories(id INTEGER PRIMARY KEY,date INTEGER,caption TEXT,key TEXT,kind TEXT,raw BLOB);`)
 	seedAuthors()
 
 }
