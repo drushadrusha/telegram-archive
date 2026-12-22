@@ -529,11 +529,22 @@ func (w *wsArchiveRPC) OnMessage(s *tgtest.Server, r *tgtest.Request) (err error
 			port = 8080
 		}
 		return s.SendResult(r, &tg.Config{
-			ThisDC:           archiveDC,
-			Date:             now,
-			Expires:          now + 3600,
-			MessageLengthMax: 4096,
-			ChatSizeMax:      200,
+			ThisDC:                 archiveDC,
+			Date:                   now,
+			Expires:                now + 3600,
+			MessageLengthMax:       4096,
+			CaptionLengthMax:       4096,
+			ChatSizeMax:            200,
+			MegagroupSizeMax:       200000,
+			ForwardedCountMax:      100,
+			EditTimeLimit:          172800,
+			RevokeTimeLimit:        2147483647,
+			RevokePmTimeLimit:    2147483647,
+			OfflineBlurTimeoutMs: 5000,
+			OfflineIdleTimeoutMs:   30000,
+			OnlineCloudTimeoutMs:   300000,
+			NotifyCloudDelayMs:     30000,
+			NotifyDefaultDelayMs:   1500,
 			DCOptions: []tg.DCOption{{
 				ID:        archiveDC,
 				IPAddress: "127.0.0.1",
