@@ -199,9 +199,11 @@ export function DialogList({
           return (
             <div
               key={c.id}
-              className={"dialogRow " + (checked ? "selected" : "")}
+              className={
+                "dialogRow " + (c.id === d.current?.id ? "selected" : "")
+              }
             >
-              <button className="chat" onClick={toggle}>
+              <button className="chat" onClick={() => d.select(c.id)}>
                 <Photo c={c} key={c.photo || c.id} />
                 <span>
                   <b>{c.title}</b>
@@ -335,7 +337,6 @@ export function LiveChat({
     <div className="thread">
       <header>
         <button
-          className="mobile"
           onClick={back}
           aria-label="Back to Telegram chats"
         >

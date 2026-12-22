@@ -1,7 +1,7 @@
 import { Reader } from "./reader";
 import { reader, profile, base, api, warn, color, type Status } from "./api";
 import { Loading } from "./loading";
-import { useDialogs, DialogList } from "./dialogs";
+import { useDialogs, DialogList, LiveChat } from "./dialogs";
 import { Telegram, Backups, Cooldown } from "./backup";
 import { Wallpaper, readWallpaper } from "./wallpaper";
 import "./global.css";
@@ -359,49 +359,62 @@ function Importer({
               </div>
             </>
           )}
-          {view === "chats" && (
-            <>
-              <header>
-                <button
-                  aria-label="Back to accounts"
-                  onClick={() => {
-                    setQ("");
-                    dialogs.choose([]);
-                    void reloadAccounts();
-                    setView("accounts");
-                  }}
-                >
-                  <ArrowLeft />
-                </button>
-                <span className="clip flex">
-                  <b>{activeAccount ? accountLabel(activeAccount) : "Chats"}</b>
-                  <small>Select chats to archive</small>
-                </span>
-                {activeJob && (
-                  <button
-                    title="Current backup"
-                    onClick={() => setView("backup")}
-                  >
-                    <CloudDownload />
-                  </button>
-                )}
-              </header>
-              <div className="search importerSearch">
-                <Search size={19} />
-                <input
-                  placeholder="Search Telegram"
-                  value={q}
-                  onChange={(e) => setQ(e.target.value)}
-                />
-              </div>
-              <DialogList
-                dialogs={dialogs}
-                q={q}
-                start={start}
-                error={s.error}
+          {view === "chats" &&
+            (dialogs.current ? (
+              <LiveChat
+                key={dialogs.current.id}
+                chat={dialogs.current}
+                back={() => dialogs.select("")}
+                open={() => dialogs.select("")}
+                start={() => start([dialogs.current!.id])}
+                disabled={dialogs.busy}
               />
-            </>
-          )}
+            ) : (
+              <>
+                <header>
+                  <button
+                    aria-label="Back to accounts"
+                    onClick={() => {
+                      setQ("");
+                      dialogs.choose([]);
+                      dialogs.select("");
+                      void reloadAccounts();
+                      setView("accounts");
+                    }}
+                  >
+                    <ArrowLeft />
+                  </button>
+                  <span className="clip flex">
+                    <b>
+                      {activeAccount ? accountLabel(activeAccount) : "Chats"}
+                    </b>
+                    <small>Select chats to archive</small>
+                  </span>
+                  {activeJob && (
+                    <button
+                      title="Current backup"
+                      onClick={() => setView("backup")}
+                    >
+                      <CloudDownload />
+                    </button>
+                  )}
+                </header>
+                <div className="search importerSearch">
+                  <Search size={19} />
+                  <input
+                    placeholder="Search Telegram"
+                    value={q}
+                    onChange={(e) => setQ(e.target.value)}
+                  />
+                </div>
+                <DialogList
+                  dialogs={dialogs}
+                  q={q}
+                  start={start}
+                  error={s.error}
+                />
+              </>
+            ))}
           {view === "backup" && (
             <>
               <header>

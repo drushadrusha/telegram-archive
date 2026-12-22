@@ -814,6 +814,29 @@ func (w *wsArchiveRPC) OnMessage(s *tgtest.Server, r *tgtest.Request) (err error
 			Date:    now,
 			Seq:     1,
 		}
+	case tg.MessagesDeleteMessagesRequestTypeID:
+		var q tg.MessagesDeleteMessagesRequest
+		if q.Decode(r.Buf) != nil {
+			return tgerr.New(400, "BAD_REQUEST")
+		}
+		if len(q.ID) > 0 {
+			a.deleteSavedMessages(q.ID)
+		}
+		result = &tg.MessagesAffectedMessages{Pts: 1, PtsCount: 0}
+	case tg.MessagesDeleteHistoryRequestTypeID:
+		var q tg.MessagesDeleteHistoryRequest
+		if q.Decode(r.Buf) != nil {
+			return tgerr.New(400, "BAD_REQUEST")
+		}
+		selfKey := fmt.Sprintf("u%d", a.self)
+		target := a.peerKey(q.Peer)
+		if _, ok := q.Peer.(*tg.InputPeerSelf); ok {
+			target = selfKey
+		}
+		if target == selfKey {
+			a.clearSavedMessages()
+		}
+		result = &tg.MessagesAffectedHistory{Pts: 1, PtsCount: 0, Offset: 0}
 	case tg.MessagesReadHistoryRequestTypeID:
 		result = &tg.MessagesAffectedMessages{Pts: 1, PtsCount: 0}
 	case tg.ChannelsGetChannelRecommendationsRequestTypeID:
@@ -1269,6 +1292,39 @@ func (g *gateway) serveWS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.ServeHTTP(w, r)
+}
+
+func (a *archiveRPC) deleteSavedMessages(ids []int) {
+	wdb, closeDB, err := a.writableDB()
+	if err != nil {
+		return
+	}
+	defer closeDB()
+	selfKey := fmt.Sprintf("u%d", a.self)
+	for _, id := range ids {
+		if id <= 0 {
+			continue
+		}
+		_, _ = wdb.Exec("delete from messages where chat=? and id=?", selfKey, id)
+		_, _ = wdb.Exec("delete from refs where chat=? and id=?", selfKey, id)
+	}
+	a.cache.mu.Lock()
+	a.cache.expires = time.Time{}
+	a.cache.mu.Unlock()
+}
+
+func (a *archiveRPC) clearSavedMessages() {
+	wdb, closeDB, err := a.writableDB()
+	if err != nil {
+		return
+	}
+	defer closeDB()
+	selfKey := fmt.Sprintf("u%d", a.self)
+	_, _ = wdb.Exec("delete from messages where chat=?", selfKey)
+	_, _ = wdb.Exec("delete from refs where chat=?", selfKey)
+	a.cache.mu.Lock()
+	a.cache.expires = time.Time{}
+	a.cache.mu.Unlock()
 }
 
 func (a *archiveRPC) writableDB() (*sql.DB, func(), error) {
