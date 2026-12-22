@@ -1,4 +1,4 @@
-import { StoryArchive } from "./stories";
+import { StoryArchivePanel } from "./stories";
 import { Reader } from "./reader";
 import { reader, profile, base, api, warn, color, type Status } from "./api";
 import { Loading } from "./loading";
@@ -21,6 +21,7 @@ import {
   Plus,
   ChevronRight,
   User,
+  History,
 } from "lucide-react";
 import styles from "./style.module.css";
 
@@ -249,17 +250,16 @@ function App() {
           }}
         />
       ) : s && accounts ? (
-        new URLSearchParams(location.search).get("app") === "stories" ? (
-          <StoryArchive
-            connected={s.state === "ready" || s.state === "loading"}
-            accounts={accounts.map((a) => ({
-              id: a.id,
-              label: accountLabel(a),
-            }))}
-          />
-        ) : (
-          <Importer s={s} accounts={accounts} reloadAccounts={loadAccounts} />
-        )
+        <Importer
+          s={s}
+          accounts={accounts}
+          reloadAccounts={loadAccounts}
+          mode={
+            new URLSearchParams(location.search).get("app") === "stories"
+              ? "stories"
+              : "chats"
+          }
+        />
       ) : (
         <div className="day">
           <Loading>Opening archive…</Loading>
@@ -290,23 +290,26 @@ function Importer({
   s,
   accounts,
   reloadAccounts,
+  mode = "chats",
 }: {
   s: Status;
   accounts: Account[];
   reloadAccounts: () => Promise<void>;
+  mode?: "chats" | "stories";
 }) {
+  const isStories = mode === "stories";
   const online = s.state === "ready" || s.state === "loading";
   const hasAuthorized = online || accounts.some((a) => !!a.owner);
   const [view, setView] = useState<View>(() => {
     const autoStep = sessionStorage.getItem("autoStep");
     sessionStorage.removeItem("autoStep");
-    if (autoStep === "chats" && online) return "chats";
+    if (autoStep === "chats" && (online || isStories)) return "chats";
     if (autoStep === "auth") return "auth";
     return hasAuthorized ? "accounts" : "auth";
   });
   const [q, setQ] = useState("");
   const [wallpaper] = useState(readWallpaper);
-  const dialogs = useDialogs(s, view === "chats");
+  const dialogs = useDialogs(s, !isStories && view === "chats");
   const activeAccount = accounts.find((a) => a.id === profile);
   const activeJob =
     s.job[0] && !["Completed", "Cancelled"].includes(s.job[0].state)
@@ -338,12 +341,19 @@ function Importer({
             <AccountsView
               accounts={accounts}
               online={online}
+              title={isStories ? "Story Archive" : "Archive Importer"}
+              subtitle={
+                isStories
+                  ? "Select a Telegram account to archive stories."
+                  : "Select a Telegram account to archive chats."
+              }
+              icon={isStories ? <History /> : <Archive />}
               onSelect={(a) => {
                 if (a.id === profile) {
                   setQ("");
-                  setView(online ? "chats" : "auth");
+                  setView(online || isStories ? "chats" : "auth");
                 } else {
-                  switchProfile(a.id, a.owner ? "chats" : "auth");
+                  switchProfile(a.id, a.owner || isStories ? "chats" : "auth");
                 }
               }}
               onAdd={() => setView("addAccount")}
@@ -371,7 +381,28 @@ function Importer({
             </>
           )}
           {view === "chats" &&
-            (dialogs.current ? (
+            (isStories ? (
+              <>
+                <header>
+                  <button
+                    aria-label="Back to accounts"
+                    onClick={() => {
+                      void reloadAccounts();
+                      setView("accounts");
+                    }}
+                  >
+                    <ArrowLeft />
+                  </button>
+                  <span className="clip flex">
+                    <b>
+                      {activeAccount ? accountLabel(activeAccount) : "Stories"}
+                    </b>
+                    <small>Select stories to archive</small>
+                  </span>
+                </header>
+                <StoryArchivePanel connected={online} />
+              </>
+            ) : dialogs.current ? (
               <LiveChat
                 key={dialogs.current.id}
                 chat={dialogs.current}
@@ -451,22 +482,26 @@ function Importer({
 function AccountsView({
   accounts,
   online,
+  title = "Archive Importer",
+  subtitle = "Select a Telegram account to archive chats.",
+  icon = <Archive />,
   onSelect,
   onAdd,
 }: {
   accounts: Account[];
   online: boolean;
+  title?: string;
+  subtitle?: string;
+  icon?: React.ReactNode;
   onSelect: (a: Account) => void;
   onAdd: () => void;
 }) {
   return (
     <div className="importerScroll accountPage">
       <div className="accountHero">
-        <div className="emblem">
-          <Archive />
-        </div>
-        <h2>Archive Importer</h2>
-        <p>Select a Telegram account to archive chats.</p>
+        <div className="emblem">{icon}</div>
+        <h2>{title}</h2>
+        <p>{subtitle}</p>
       </div>
       <div className="accountList">
         {accounts.map((a) => {

@@ -1,6 +1,6 @@
 import { emojiText } from "./emoji";
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { api, base, profile } from "./api";
+import { api, base } from "./api";
 
 type Story = {
   id: number;
@@ -179,12 +179,10 @@ function Preview({
   );
 }
 
-export function StoryArchive({
+export function StoryArchivePanel({
   connected,
-  accounts,
 }: {
   connected: boolean;
-  accounts: { id: string; label: string }[];
 }) {
   const [saved, setSaved] = useState<Story[]>([]);
   const [live, setLive] = useState<Story[]>([]);
@@ -268,41 +266,10 @@ export function StoryArchive({
   }
 
   const list = tab === "account" ? live : saved;
-  const importedCount = live.filter((s) => isImported(s)).length;
 
   return (
-    <div className="importerShell storyShell">
-      <section className="importerPanel storyPanel">
-        <header className="storyHeader">
-          <div className="storyHeaderTitle">
-            <b>Story Archive</b>
-            <span className="storyHeaderSub">
-              {tab === "account"
-                ? `${live.length} loaded · ${importedCount} saved`
-                : `${saved.length} archived`}
-            </span>
-          </div>
-          {accounts.length > 1 && (
-            <select
-              className="storyAccountSelect"
-              aria-label="Telegram account"
-              disabled={busy}
-              value={profile}
-              onChange={(e) => {
-                sessionStorage.setItem("profile", e.target.value);
-                location.reload();
-              }}
-            >
-              {accounts.map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.label}
-                </option>
-              ))}
-            </select>
-          )}
-        </header>
-
-        <div className="storyTabs" role="tablist">
+    <>
+      <div className="storyTabs" role="tablist">
           <button
             role="tab"
             disabled={!connected}
@@ -484,16 +451,15 @@ export function StoryArchive({
           </div>
         )}
 
-        {preview && (
-          <Preview
-            story={preview}
-            isSaved={isImported(preview)}
-            busy={busy}
-            onSave={(id) => saveIDs([id])}
-            close={() => show(null)}
-          />
-        )}
-      </section>
-    </div>
+      {preview && (
+        <Preview
+          story={preview}
+          isSaved={isImported(preview)}
+          busy={busy}
+          onSave={(id) => saveIDs([id])}
+          close={() => show(null)}
+        />
+      )}
+    </>
   );
 }
