@@ -7,6 +7,7 @@ import (
 
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"strings"
 	"sync"
@@ -67,6 +68,7 @@ func problem(e error) string {
 	if errors.Is(e, context.Canceled) {
 		return "Cancelled"
 	}
+	log.Printf("backup/connection error: %T: %v", e, e)
 	return "Connection or storage failure"
 }
 

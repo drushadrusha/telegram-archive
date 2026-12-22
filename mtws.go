@@ -39,6 +39,9 @@ type wsSession struct {
 	access  grant
 	archive *sql.DB
 	rpc     *archiveRPC
+	mu      sync.Mutex
+	tgSess  tgtest.Session
+	hasSess bool
 }
 
 func (s *wsSession) close() {
@@ -50,6 +53,7 @@ func (s *wsSession) close() {
 type wsArchiveRPC struct {
 	gate     *gateway
 	dcPort   int
+	srv      *tgtest.Server
 	sessions sync.Map // map[[8]byte]*wsSession
 	layers   sync.Map // map[[8]byte]int
 }
@@ -399,6 +403,10 @@ func (w *wsArchiveRPC) OnMessage(s *tgtest.Server, r *tgtest.Request) (err error
 	if !ok {
 		return tgerr.New(401, "AUTH_KEY_UNREGISTERED")
 	}
+	sess.mu.Lock()
+	sess.tgSess = r.Session
+	sess.hasSess = true
+	sess.mu.Unlock()
 	a := sess.rpc
 	var result bin.Encoder
 	switch id {
@@ -881,6 +889,7 @@ func (g *gateway) ensureWS() (http.Handler, error) {
 			WriteTimeout: 30 * time.Second,
 		},
 	)
+	rpc.srv = srv
 	ctx, cancel := context.WithCancel(context.Background())
 	g.wsHandler = handler
 	g.wsCancel = cancel
@@ -950,6 +959,88 @@ func enqueueTranscript(account, key string) error {
 		return errors.New("speech enqueue failed")
 	}
 	return nil
+}
+
+func (g *gateway) notifyImported(account string, chatIDs []string) {
+	g.Lock()
+	rpc := g.wsRPC
+	g.Unlock()
+	if rpc == nil || rpc.srv == nil || len(chatIDs) == 0 {
+		return
+	}
+	rpc.sessions.Range(func(_, v any) bool {
+		sess := v.(*wsSession)
+		if sess.access.account != account || !sess.access.valid() {
+			return true
+		}
+		// Invalidate cache so new avatars/files/users resolve immediately.
+		sess.rpc.cache.mu.Lock()
+		sess.rpc.cache.expires = time.Time{}
+		sess.rpc.cache.mu.Unlock()
+
+		sess.mu.Lock()
+		tgSess, has := sess.tgSess, sess.hasSess
+		sess.mu.Unlock()
+		if !has {
+			return true
+		}
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			defer cancel()
+			now := int(time.Now().Unix())
+			for _, chat := range chatIDs {
+				var title, kind string
+				if sess.archive.QueryRow("select title, kind from chats where id=?", chat).Scan(&title, &kind) != nil {
+					continue
+				}
+				var entities wireEntities
+				entities.add(sess.rpc, chat, title, kind)
+				res, err := sess.rpc.history(tg.MessagesGetHistoryRequest{
+					Peer:  inputPeer(chat),
+					Limit: 50,
+				})
+				if err != nil {
+					continue
+				}
+				data, ok := res.(interface {
+					GetMessages() []tg.MessageClass
+					GetChats() []tg.ChatClass
+					GetUsers() []tg.UserClass
+				})
+				if !ok || len(data.GetMessages()) == 0 {
+					continue
+				}
+				msgs := data.GetMessages()
+				var updates []tg.UpdateClass
+				// Send oldest -> newest so Web K updates topMessage cleanly.
+				for i := len(msgs) - 1; i >= 0; i-- {
+					if strings.HasPrefix(chat, "c") {
+						updates = append(updates, &tg.UpdateNewChannelMessage{
+							Message:  msgs[i],
+							Pts:      1,
+							PtsCount: 0,
+						})
+					} else {
+						updates = append(updates, &tg.UpdateNewMessage{
+							Message:  msgs[i],
+							Pts:      1,
+							PtsCount: 0,
+						})
+					}
+				}
+				chats := append(entities.chats, data.GetChats()...)
+				users := append(entities.users, data.GetUsers()...)
+				_ = rpc.srv.Send(ctx, tgSess, tgtest.MessageFromServer, &tg.Updates{
+					Updates: updates,
+					Chats:   chats,
+					Users:   users,
+					Date:    now,
+					Seq:     1,
+				})
+			}
+		}()
+		return true
+	})
 }
 
 func wsURLFromRequest(r *http.Request) string {

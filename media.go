@@ -262,6 +262,15 @@ func verify(ctx context.Context, t *takeout.Client, id int64) error {
 	_, e = tx.Exec(`insert into roster_state(chat) select id from chats where kind in ('Group','Supergroup') and id in (select value from json_each((select selected from jobs where id=?))) on conflict(chat) do update set pending=1`, id)
 	check(e)
 	check(tx.Commit())
+	var importedChats []string
+	for _, row := range rows("select distinct chat from stage") {
+		if ch, ok := row["chat"].(string); ok && ch != "" {
+			importedChats = append(importedChats, ch)
+		}
+	}
+	if len(importedChats) > 0 {
+		gatewayMT.notifyImported(profileID, importedChats)
+	}
 	if e = t.Finish(ctx, state == "Completed"); e != nil && !tgerr.Is(e, "TAKEOUT_ID_INVALID", "TAKEOUT_INVALID") {
 		return e
 	}
