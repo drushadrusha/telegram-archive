@@ -533,13 +533,23 @@ func (w *wsArchiveRPC) OnMessage(s *tgtest.Server, r *tgtest.Request) (err error
 	case tg.AccountGetGlobalPrivacySettingsRequestTypeID:
 		result = &tg.GlobalPrivacySettings{}
 	case tg.MessagesGetFavedStickersRequestTypeID:
-		result = &tg.MessagesFavedStickersNotModified{}
+		result = &tg.MessagesFavedStickers{}
 	case tg.MessagesGetSavedGifsRequestTypeID:
-		result = &tg.MessagesSavedGifsNotModified{}
+		result = &tg.MessagesSavedGifs{}
 	case tg.MessagesGetAttachMenuBotsRequestTypeID:
-		result = &tg.AttachMenuBotsNotModified{}
+		result = &tg.AttachMenuBots{}
 	case tg.MessagesGetSavedReactionTagsRequestTypeID:
-		result = &tg.MessagesSavedReactionTagsNotModified{}
+		result = &tg.MessagesSavedReactionTags{}
+	case tg.MessagesGetStickersRequestTypeID:
+		result = &tg.MessagesStickers{}
+	case tg.MessagesGetAvailableReactionsRequestTypeID:
+		result = &tg.MessagesAvailableReactions{}
+	case tg.MessagesGetTopReactionsRequestTypeID:
+		result = &tg.MessagesReactions{}
+	case tg.MessagesGetPeerDialogsRequestTypeID:
+		result = &tg.MessagesPeerDialogs{
+			State: tg.UpdatesState{Date: now, Pts: 1, Qts: 1, Seq: 1},
+		}
 	case tg.LangpackGetDifferenceRequestTypeID:
 		var q tg.LangpackGetDifferenceRequest
 		_ = q.Decode(r.Buf)
@@ -553,7 +563,7 @@ func (w *wsArchiveRPC) OnMessage(s *tgtest.Server, r *tgtest.Request) (err error
 	case tg.PaymentsGetStarsStatusRequestTypeID:
 		result = &tg.PaymentsStarsStatus{Balance: &tg.StarsAmount{}}
 	case tg.HelpGetPeerColorsRequestTypeID, tg.HelpGetPeerProfileColorsRequestTypeID:
-		result = &tg.HelpPeerColorsNotModified{}
+		result = &tg.HelpPeerColors{}
 	case tg.ContactsGetTopPeersRequestTypeID:
 		result = &tg.ContactsTopPeersNotModified{}
 	case tg.CommunitiesGetJoinedCommunitiesRequestTypeID:

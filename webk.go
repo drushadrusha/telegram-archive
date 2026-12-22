@@ -34,6 +34,11 @@ func serveWebK(_ string) error {
 			http.NotFound(w, r)
 			return
 		}
+		if p == "/site_apple.webmanifest" {
+			w.Header().Set("Content-Type", "application/manifest+json")
+			_, _ = w.Write([]byte(`{"name":"Telegram Archive","short_name":"Archive","display":"standalone"}`))
+			return
+		}
 		if p == "/apiws" || strings.HasPrefix(p, "/api/") {
 			wsProxy.ServeHTTP(w, r)
 			return
