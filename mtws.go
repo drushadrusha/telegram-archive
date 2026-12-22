@@ -816,7 +816,40 @@ func (w *wsArchiveRPC) OnMessage(s *tgtest.Server, r *tgtest.Request) (err error
 	case tg.MessagesGetScheduledHistoryRequestTypeID:
 		result = &tg.MessagesMessages{}
 	case tg.MessagesGetDialogFiltersRequestTypeID:
-		return s.SendResult(r, &tg.MessagesDialogFilters{})
+		filters, err := a.dialogFilters()
+		if err != nil {
+			e = err
+			break
+		}
+		result = &tg.MessagesDialogFilters{Filters: filters}
+	case tg.MessagesUpdateDialogFilterRequestTypeID:
+		var q tg.MessagesUpdateDialogFilterRequest
+		if q.Decode(r.Buf) != nil {
+			return tgerr.New(400, "BAD_REQUEST")
+		}
+		if err := a.saveDialogFilter(q.ID, q.Filter); err != nil {
+			e = err
+			break
+		}
+		result = &tg.BoolTrue{}
+	case tg.MessagesUpdateDialogFiltersOrderRequestTypeID:
+		var q tg.MessagesUpdateDialogFiltersOrderRequest
+		if q.Decode(r.Buf) != nil {
+			return tgerr.New(400, "BAD_REQUEST")
+		}
+		if err := a.reorderDialogFilters(q.Order); err != nil {
+			e = err
+			break
+		}
+		result = &tg.BoolTrue{}
+	case tg.MessagesGetSuggestedDialogFiltersRequestTypeID:
+		return s.SendVector(r)
+	case tg.MessagesGetSavedDialogsRequestTypeID:
+		result = &tg.MessagesSavedDialogs{}
+	case tg.PaymentsGetSavedStarGiftsRequestTypeID:
+		result = &tg.PaymentsSavedStarGifts{}
+	case tg.StoriesGetAlbumsRequestTypeID:
+		result = &tg.StoriesAlbums{}
 	case tg.MessagesGetPinnedDialogsRequestTypeID, tg.MessagesGetPeerDialogsRequestTypeID:
 		pd := &tg.MessagesPeerDialogs{State: tg.UpdatesState{Date: now, Pts: 1, Qts: 1, Seq: 1}}
 		if l := w.clientLayer(r.Session.AuthKey.ID); l > 0 && l < 237 {
@@ -826,6 +859,12 @@ func (w *wsArchiveRPC) OnMessage(s *tgtest.Server, r *tgtest.Request) (err error
 	case tg.LangpackGetLangPackRequestTypeID:
 		var q tg.LangpackGetLangPackRequest
 		_ = q.Decode(r.Buf)
+		if q.LangCode != "" {
+			if wdb, closeDB, err := a.writableDB(); err == nil {
+				_, _ = wdb.Exec(`insert into settings(k,v) values('web_lang',?) on conflict(k) do update set v=excluded.v`, q.LangCode)
+				closeDB()
+			}
+		}
 		cacheKey := fmt.Sprintf("pack-%s-%s", q.LangPack, q.LangCode)
 		if raw, ok := loadLangCacheFile(cacheKey); ok {
 			var diff tg.LangPackDifference
@@ -888,19 +927,78 @@ func (w *wsArchiveRPC) OnMessage(s *tgtest.Server, r *tgtest.Request) (err error
 	case tg.StoriesGetPeerStoriesRequestTypeID:
 		var q tg.StoriesGetPeerStoriesRequest
 		_ = q.Decode(r.Buf)
-		peer := wirePeer(a.peerKey(q.Peer))
+		key := a.peerKey(q.Peer)
+		peer := wirePeer(key)
 		if peer == nil {
 			peer = &tg.PeerUser{}
 		}
-		result = &tg.StoriesPeerStories{Stories: tg.PeerStories{Peer: peer}}
+		res := &tg.StoriesPeerStories{Stories: tg.PeerStories{Peer: peer}}
+		if key == fmt.Sprint("u", a.self) {
+			if items := a.archivedStories(); len(items) > 0 {
+				res.Stories.Stories = items
+				res.Users = []tg.UserClass{a.user(a.self)}
+			}
+		}
+		result = res
 	case tg.HelpGetTimezonesListRequestTypeID:
 		result = &tg.HelpTimezonesList{}
 	case tg.MessagesGetSavedHistoryRequestTypeID:
 		result = &tg.MessagesMessages{}
-	case tg.StoriesGetPinnedStoriesRequestTypeID:
-		result = &tg.StoriesStories{}
+	case tg.StoriesGetPinnedStoriesRequestTypeID, tg.StoriesGetStoriesArchiveRequestTypeID:
+		items := a.archivedStories()
+		res := &tg.StoriesStories{}
+		var qPeer tg.InputPeerClass
+		if id == tg.StoriesGetPinnedStoriesRequestTypeID {
+			var q tg.StoriesGetPinnedStoriesRequest
+			_ = q.Decode(r.Buf)
+			qPeer = q.Peer
+		} else {
+			var q tg.StoriesGetStoriesArchiveRequest
+			_ = q.Decode(r.Buf)
+			qPeer = q.Peer
+		}
+		if (qPeer == nil || a.peerKey(qPeer) == fmt.Sprint("u", a.self)) && len(items) > 0 {
+			res.Count = len(items)
+			res.Stories = items
+			res.Users = []tg.UserClass{a.user(a.self)}
+		}
+		result = res
+	case tg.StoriesGetStoriesByIDRequestTypeID:
+		var q tg.StoriesGetStoriesByIDRequest
+		_ = q.Decode(r.Buf)
+		want := map[int]bool{}
+		for _, sid := range q.ID {
+			want[sid] = true
+		}
+		res := &tg.StoriesStories{}
+		for _, item := range a.archivedStories() {
+			if want[item.GetID()] {
+				res.Stories = append(res.Stories, item)
+			}
+		}
+		if len(res.Stories) > 0 {
+			res.Count = len(res.Stories)
+			res.Users = []tg.UserClass{a.user(a.self)}
+		}
+		result = res
+	case tg.StoriesReadStoriesRequestTypeID:
+		var q tg.StoriesReadStoriesRequest
+		_ = q.Decode(r.Buf)
+		if q.MaxID > 0 {
+			return s.SendVector(r, rawEncoder(func(b *bin.Buffer) error {
+				b.PutInt(q.MaxID)
+				return nil
+			}))
+		}
+		return s.SendVector(r)
 	case tg.PhotosGetUserPhotosRequestTypeID:
-		result = &tg.PhotosPhotos{}
+		var q tg.PhotosGetUserPhotosRequest
+		_ = q.Decode(r.Buf)
+		uid := a.userID(q.UserID)
+		if uid <= 0 {
+			uid = a.self
+		}
+		result = a.userPhotos(uid)
 	case tg.MessagesSendMediaRequestTypeID:
 		var q tg.MessagesSendMediaRequest
 		if q.Decode(r.Buf) != nil {
@@ -1173,7 +1271,16 @@ func (w *wsArchiveRPC) OnMessage(s *tgtest.Server, r *tgtest.Request) (err error
 	case tg.AccountGetConnectedBotsRequestTypeID:
 		result = &tg.AccountConnectedBots{}
 	case tg.StoriesGetAllStoriesRequestTypeID:
-		result = &tg.StoriesAllStories{}
+		res := &tg.StoriesAllStories{}
+		if items := a.archivedStories(); len(items) > 0 {
+			res.Count = 1
+			res.PeerStories = []tg.PeerStories{{
+				Peer:    &tg.PeerUser{UserID: a.self},
+				Stories: items,
+			}}
+			res.Users = []tg.UserClass{a.user(a.self)}
+		}
+		result = res
 	case tg.PaymentsGetStarsStatusRequestTypeID:
 		result = &tg.PaymentsStarsStatus{Balance: &tg.StarsAmount{}}
 	case tg.HelpGetPeerColorsRequestTypeID, tg.HelpGetPeerProfileColorsRequestTypeID:
@@ -2061,6 +2168,187 @@ func (g *gateway) notifyImported(account string, chatIDs []string) {
 		}()
 		return true
 	})
+}
+
+func (a *archiveRPC) ensureDialogFiltersTable(wdb *sql.DB) error {
+	_, err := wdb.Exec(`CREATE TABLE IF NOT EXISTS dialog_filters(id INTEGER PRIMARY KEY, position INTEGER NOT NULL, raw BLOB NOT NULL)`)
+	return err
+}
+
+func (a *archiveRPC) dialogFilters() ([]tg.DialogFilterClass, error) {
+	rows, err := a.archive.Query(`select raw from dialog_filters order by position, id`)
+	if err != nil {
+		if strings.Contains(err.Error(), "no such table") {
+			return nil, nil
+		}
+		return nil, err
+	}
+	defer rows.Close()
+	var out []tg.DialogFilterClass
+	for rows.Next() {
+		var raw []byte
+		if err := rows.Scan(&raw); err != nil {
+			return nil, err
+		}
+		f, err := tg.DecodeDialogFilter(&bin.Buffer{Buf: raw})
+		if err == nil && f != nil {
+			out = append(out, f)
+		}
+	}
+	return out, rows.Err()
+}
+
+func (a *archiveRPC) saveDialogFilter(id int, f tg.DialogFilterClass) error {
+	wdb, closeDB, err := a.writableDB()
+	if err != nil {
+		return err
+	}
+	defer closeDB()
+	if err := a.ensureDialogFiltersTable(wdb); err != nil {
+		return err
+	}
+	if f == nil {
+		_, err = wdb.Exec(`delete from dialog_filters where id=?`, id)
+		return err
+	}
+	var buf bin.Buffer
+	if err := f.Encode(&buf); err != nil {
+		return err
+	}
+	_, err = wdb.Exec(`insert into dialog_filters(id, position, raw)
+ values(?, coalesce((select max(position)+1 from dialog_filters), 0), ?)
+ on conflict(id) do update set raw=excluded.raw`, id, buf.Buf)
+	return err
+}
+
+func (a *archiveRPC) reorderDialogFilters(order []int) error {
+	wdb, closeDB, err := a.writableDB()
+	if err != nil {
+		return err
+	}
+	defer closeDB()
+	if err := a.ensureDialogFiltersTable(wdb); err != nil {
+		return err
+	}
+	tx, err := wdb.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for pos, id := range order {
+		if _, err := tx.Exec(`update dialog_filters set position=? where id=?`, pos, id); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+func (a *archiveRPC) archivedStories() []tg.StoryItemClass {
+	rows, err := a.archive.Query(`select s.id, s.date, s.caption, s.key, s.kind, s.raw, f.size
+ from stories s join files f on f.key=s.key
+ where f.hash is not null and length(f.hash)=64
+ order by s.id desc`)
+	if err != nil {
+		return nil
+	}
+	defer rows.Close()
+	expire := int(time.Now().Unix()) + 86400*365*10
+	var out []tg.StoryItemClass
+	for rows.Next() {
+		var id, date int
+		var caption, key, kind string
+		var raw []byte
+		var size int64
+		if err := rows.Scan(&id, &date, &caption, &key, &kind, &raw, &size); err != nil {
+			continue
+		}
+		var orig tg.StoryItem
+		if len(raw) > 0 {
+			_ = orig.Decode(&bin.Buffer{Buf: raw})
+		}
+		var media tg.MessageMediaClass
+		switch {
+		case strings.HasPrefix(key, "story-p"):
+			rest := strings.TrimPrefix(key, "story-p")
+			idStr, thumb, _ := strings.Cut(rest, "_")
+			photoID := number(idStr)
+			if thumb == "" {
+				thumb = "w"
+			}
+			w, h := 720, 1280
+			if pm, ok := orig.Media.(*tg.MessageMediaPhoto); ok {
+				if p, ok := pm.Photo.(*tg.Photo); ok {
+					for _, sz := range p.Sizes {
+						if ps, ok := sz.(*tg.PhotoSize); ok && ps.W > 0 && ps.H > 0 {
+							w, h = ps.W, ps.H
+						}
+					}
+				}
+			}
+			media = &tg.MessageMediaPhoto{
+				Photo: &tg.Photo{
+					ID:         photoID,
+					AccessHash: photoID,
+					Date:       date,
+					DCID:       archiveDC,
+					Sizes: []tg.PhotoSizeClass{
+						&tg.PhotoSize{Type: thumb, W: w, H: h, Size: int(size)},
+					},
+				},
+			}
+		case strings.HasPrefix(key, "story-d"):
+			docIDStr := strings.TrimPrefix(key, "story-d")
+			var origDoc *tg.Document
+			if dm, ok := orig.Media.(*tg.MessageMediaDocument); ok {
+				origDoc, _ = dm.Document.(*tg.Document)
+			}
+			asset := Asset{
+				Key:  "d" + docIDStr,
+				Kind: "Videos",
+				Mime: "video/mp4",
+				Size: size,
+				Name: "story.mp4",
+			}
+			if origDoc != nil && origDoc.MimeType != "" {
+				asset.Mime = origDoc.MimeType
+			}
+			media = &tg.MessageMediaDocument{Document: localDoc(asset, date, origDoc)}
+		default:
+			continue
+		}
+		out = append(out, &tg.StoryItem{
+			ID:         id,
+			Date:       date,
+			ExpireDate: expire,
+			Caption:    caption,
+			Media:      media,
+			Pinned:     true,
+			Public:     true,
+		})
+	}
+	return out
+}
+
+func (a *archiveRPC) userPhotos(uid int64) *tg.PhotosPhotos {
+	picID, hash := a.avatar(fmt.Sprint("u", uid))
+	if picID == 0 || hash == "" {
+		return &tg.PhotosPhotos{}
+	}
+	var size int64
+	_ = a.archive.QueryRow(`select size from files where kind='Avatars' and hash=? limit 1`, hash).Scan(&size)
+	photo := &tg.Photo{
+		ID:         picID,
+		AccessHash: picID,
+		Date:       int(time.Now().Unix()),
+		DCID:       archiveDC,
+		Sizes: []tg.PhotoSizeClass{
+			&tg.PhotoSize{Type: "c", W: 640, H: 640, Size: int(size)},
+		},
+	}
+	return &tg.PhotosPhotos{
+		Photos: []tg.PhotoClass{photo},
+		Users:  []tg.UserClass{a.user(uid)},
+	}
 }
 
 func wsURLFromRequest(r *http.Request) string {

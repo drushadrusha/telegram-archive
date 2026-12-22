@@ -68,10 +68,17 @@ func (a *archiveRPC) user(id int64) *tg.User {
 	a.cache.mu.RUnlock()
 	key := fmt.Sprint("u", id)
 	u := &tg.User{ID: id, Self: id == a.self, Premium: id == a.self, Contact: id != a.self && id != archiveBotID, AccessHash: id}
-	_ = a.archive.QueryRow(`select coalesce((select name from aliases where peer=?1),
+	if u.Self {
+		_ = a.archive.QueryRow(`select coalesce((select name from aliases where peer=?1),
+ (select name from roster join chats on chats.id=roster.chat where archived=1 and roster.peer=?1 and name!='' limit 1),
+ (select name from roster where peer=?1 and name!='' limit 1), ''),
+ coalesce((select username from roster where peer=?1 and username!='' limit 1),'')`, key).Scan(&u.FirstName, &u.Username)
+	} else {
+		_ = a.archive.QueryRow(`select coalesce((select name from aliases where peer=?1),
  (select title from chats where archived=1 and id=?1),
  (select name from roster join chats on chats.id=roster.chat where archived=1 and roster.peer=?1 limit 1), ''),
  coalesce((select username from roster r join chats c on c.id=r.chat where c.archived=1 and r.peer=?1 and username!='' limit 1),'')`, key).Scan(&u.FirstName, &u.Username)
+	}
 	if u.FirstName == "" {
 		u.FirstName = fmt.Sprint("User ", id)
 		if u.Self {
@@ -396,6 +403,24 @@ func (a *archiveRPC) file(q tg.UploadGetFileRequest) (bin.Encoder, error) {
 				a.cache.resetIfExpired()
 				a.cache.files[key] = hash
 				a.cache.mu.Unlock()
+			}
+		}
+		if hash == "" {
+			storyKey := "story-" + key
+			if a.archive.QueryRow(`select f.hash from files f join stories s on s.key=f.key where f.key=? and f.hash is not null limit 1`, storyKey).Scan(&hash) == nil && len(hash) == 64 {
+				a.cache.mu.Lock()
+				a.cache.resetIfExpired()
+				a.cache.files[key] = hash
+				a.cache.mu.Unlock()
+			}
+		}
+	}
+	if hash == "" {
+		if loc, ok := q.Location.(*tg.InputPhotoFileLocation); ok {
+			if a.archive.QueryRow(`select hash from files where kind='Avatars' and hash is not null and key in (?,?) limit 1`, fmt.Sprint("userpic", loc.ID), fmt.Sprint("a", loc.ID)).Scan(&hash) != nil || len(hash) != 64 {
+				// Also support story photo where client requests any thumb size or empty thumb size.
+				prefix := fmt.Sprintf("story-p%d_%%", loc.ID)
+				_ = a.archive.QueryRow(`select f.hash from files f join stories s on s.key=f.key where f.key like ? and f.hash is not null limit 1`, prefix).Scan(&hash)
 			}
 		}
 	}
