@@ -223,9 +223,12 @@ async function start() {
   await import("./index");
   document.dispatchEvent(new Event("DOMContentLoaded"));
 
+  const selfId = Number(ticket.userId || 999999999999);
   const style = document.createElement("style");
   style.textContent = `
-    .chat-input,.btn-new-message,.btn-send,#new-menu,.btn-update,.archive-session ~ .sr-only{display:none!important}
+    .chat:not(:has(.topbar [data-peer-id="${selfId}"])) .chat-input,
+    .chat:not(:has(.topbar [data-peer-id="${selfId}"])) .btn-send,
+    .btn-new-message,#new-menu,.btn-update,.archive-session ~ .sr-only{display:none!important}
     .archive-session{flex:none;width:36px;height:36px;display:grid;place-items:center;color:var(--secondary-text-color,#777);background:none;border-radius:50%;cursor:pointer}
     .archive-session:hover{background:var(--light-secondary-text-color,#eee)}
     #column-left .input-search{min-width:0}

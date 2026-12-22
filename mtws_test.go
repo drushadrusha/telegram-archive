@@ -18,7 +18,6 @@ import (
 	"github.com/gotd/td/mtproto"
 	"github.com/gotd/td/telegram/dcs"
 	"github.com/gotd/td/tg"
-	"github.com/gotd/td/tgerr"
 	"github.com/gotd/td/transport"
 )
 
@@ -184,15 +183,18 @@ func TestArchiveWebSocketMTProto(t *testing.T) {
 			t.Fatalf("rateTranscribedAudio: %v", err)
 		}
 		t.Log("MessagesTranscribeAudio ok")
-		// Write RPC must be rejected.
+		// Write RPC on non-Saved-Messages chat is a silent no-op.
 		if _, err := api.MessagesSendMessage(ctx, &tg.MessagesSendMessageRequest{
 			Peer:     &tg.InputPeerChat{ChatID: 11},
 			Message:  "nope",
 			RandomID: 1,
-		}); !tgerr.Is(err, "ARCHIVE_READ_ONLY") {
-			t.Fatalf("expected ARCHIVE_READ_ONLY, got %v", err)
+		}); err != nil {
+			t.Fatalf("expected silent no-op for non-saved chat, got %v", err)
 		}
-		t.Log("MessagesSendMessage rejected ok")
+		if n := val("select count(*) from messages where chat='g11' and text='nope'"); n != "0" {
+			t.Fatalf("non-saved message was persisted: %s", n)
+		}
+		t.Log("MessagesSendMessage no-op ok")
 		runCancel()
 		return nil
 	})
