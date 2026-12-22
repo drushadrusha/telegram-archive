@@ -108,8 +108,13 @@ func TestArchiveWebSocketMTProto(t *testing.T) {
 		if _, err := api.MessagesGetDialogFilters(ctx); err != nil {
 			t.Fatalf("messages.getDialogFilters: %v", err)
 		}
-		if _, err := api.ContactsGetContacts(ctx, 0); err != nil {
+		contacts, err := api.ContactsGetContacts(ctx, 0)
+		if err != nil {
 			t.Fatalf("contacts.getContacts: %v", err)
+		}
+		cc, ok := contacts.(*tg.ContactsContacts)
+		if !ok || len(cc.Contacts) != 1 || cc.Contacts[0].UserID != 14 {
+			t.Fatalf("expected 1 archived contact (u14), got %#v", contacts)
 		}
 		t.Log("bootstrap RPCs ok")
 		dialogs, err := api.MessagesGetDialogs(ctx, &tg.MessagesGetDialogsRequest{

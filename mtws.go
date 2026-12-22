@@ -58,6 +58,38 @@ type wsArchiveRPC struct {
 	layers   sync.Map // map[[8]byte]int
 }
 
+func (a *archiveRPC) archivedContacts() *tg.ContactsContacts {
+	rows, err := a.archive.Query(`select distinct peer from (
+ select id as peer from chats where archived=1 and id like 'u%'
+ union all
+ select r.peer from roster r join chats c on c.id=r.chat where c.archived=1 and r.peer like 'u%'
+ union all
+ select peer from aliases where peer like 'u%'
+) limit 500`)
+	if err != nil {
+		return &tg.ContactsContacts{}
+	}
+	defer rows.Close()
+	out := &tg.ContactsContacts{}
+	seen := map[int64]bool{}
+	for rows.Next() {
+		var peer string
+		if rows.Scan(&peer) != nil || len(peer) < 2 || peer[0] != 'u' {
+			continue
+		}
+		uid := number(peer[1:])
+		if uid <= 0 || uid == a.self || seen[uid] {
+			continue
+		}
+		seen[uid] = true
+		u := a.user(uid)
+		out.Contacts = append(out.Contacts, tg.Contact{UserID: uid, Mutual: false})
+		out.Users = append(out.Users, u)
+	}
+	out.SavedCount = len(out.Contacts)
+	return out
+}
+
 func (w *wsArchiveRPC) clientLayer(keyID [8]byte) int {
 	if v, ok := w.layers.Load(keyID); ok {
 		return v.(int)
@@ -493,7 +525,7 @@ func (w *wsArchiveRPC) OnMessage(s *tgtest.Server, r *tgtest.Request) (err error
 	case tg.MessagesGetPinnedDialogsRequestTypeID:
 		result = &tg.MessagesPeerDialogs{State: tg.UpdatesState{Date: now, Pts: 1, Qts: 1, Seq: 1}}
 	case tg.ContactsGetContactsRequestTypeID:
-		result = &tg.ContactsContacts{}
+		result = a.archivedContacts()
 	case tg.AccountGetThemesRequestTypeID:
 		result = &tg.AccountThemesNotModified{}
 	case tg.AccountGetAuthorizationsRequestTypeID:
