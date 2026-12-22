@@ -58,6 +58,100 @@ type wsArchiveRPC struct {
 	layers   sync.Map // map[[8]byte]int
 }
 
+func defaultArchiveThemes() []tg.Theme {
+	grad := func(bg1, bg2, bg3, bg4 int) *tg.WallPaperNoFile {
+		return &tg.WallPaperNoFile{
+			Default: true,
+			Settings: tg.WallPaperSettings{
+				BackgroundColor:       bg1,
+				SecondBackgroundColor: bg2,
+				ThirdBackgroundColor:  bg3,
+				FourthBackgroundColor: bg4,
+			},
+		}
+	}
+	return []tg.Theme{
+		{
+			ID: 1, Default: true, ForChat: true, Slug: "classic", Title: "Classic", Emoticon: "🏠",
+			Settings: []tg.ThemeSettings{
+				{
+					BaseTheme:     &tg.BaseThemeClassic{},
+					AccentColor:   0x168acd,
+					MessageColors: []int{0xefffde},
+					Wallpaper:     grad(0xdbddbb, 0x6ba587, 0xd5d88d, 0x88b884),
+				},
+				{
+					BaseTheme:     &tg.BaseThemeNight{},
+					AccentColor:   0x5288c1,
+					MessageColors: []int{0x2b5278},
+					Wallpaper:     grad(0x182533, 0x243447, 0x1e2c3a, 0x141d26),
+				},
+			},
+		},
+		{
+			ID: 2, Default: true, ForChat: true, Slug: "day", Title: "Day", Emoticon: "☀️",
+			Settings: []tg.ThemeSettings{
+				{
+					BaseTheme:     &tg.BaseThemeDay{},
+					AccentColor:   0x3390ec,
+					MessageColors: []int{0xeeffde},
+					Wallpaper:     grad(0xdcebf7, 0x9ec5e5, 0xc3ddf0, 0x8ab8dc),
+				},
+			},
+		},
+		{
+			ID: 3, Default: true, ForChat: true, Slug: "night", Title: "Night", Emoticon: "🌙",
+			Settings: []tg.ThemeSettings{
+				{
+					BaseTheme:     &tg.BaseThemeNight{},
+					AccentColor:   0x8774e1,
+					MessageColors: []int{0x766ac8},
+					Wallpaper:     grad(0x0f0f0f, 0x1c1c28, 0x151520, 0x0b0b12),
+				},
+			},
+		},
+		{
+			ID: 4, Default: true, ForChat: true, Slug: "tinted", Title: "Tinted", Emoticon: "💎",
+			Settings: []tg.ThemeSettings{
+				{
+					BaseTheme:     &tg.BaseThemeTinted{},
+					AccentColor:   0x6ab3f3,
+					MessageColors: []int{0x2b5278},
+					Wallpaper:     grad(0x17212b, 0x1f3042, 0x1b2836, 0x131c24),
+				},
+			},
+		},
+		{
+			ID: 5, Default: true, ForChat: true, Slug: "arctic", Title: "Arctic", Emoticon: "❄️",
+			Settings: []tg.ThemeSettings{
+				{
+					BaseTheme:     &tg.BaseThemeArctic{},
+					AccentColor:   0x2196f3,
+					MessageColors: []int{0xe3f2fd},
+					Wallpaper:     grad(0xe8f4f8, 0xbfe0ec, 0xd4eaf2, 0xa8d5e5),
+				},
+			},
+		},
+		{
+			ID: 6, Default: true, ForChat: true, Slug: "rose", Title: "Rose", Emoticon: "🌸",
+			Settings: []tg.ThemeSettings{
+				{
+					BaseTheme:     &tg.BaseThemeDay{},
+					AccentColor:   0xd84b84,
+					MessageColors: []int{0xfce4ec},
+					Wallpaper:     grad(0xf8dce6, 0xe8b4c8, 0xf2cad8, 0xdca0b8),
+				},
+				{
+					BaseTheme:     &tg.BaseThemeNight{},
+					AccentColor:   0xf06292,
+					MessageColors: []int{0x5c2b3f},
+					Wallpaper:     grad(0x23141c, 0x381e2c, 0x2d1824, 0x1a0e14),
+				},
+			},
+		},
+	}
+}
+
 func (a *archiveRPC) archivedContacts() *tg.ContactsContacts {
 	rows, err := a.archive.Query(`select distinct peer from (
  select id as peer from chats where archived=1 and id like 'u%'
@@ -504,6 +598,16 @@ func (w *wsArchiveRPC) OnMessage(s *tgtest.Server, r *tgtest.Request) (err error
 			})
 		}
 		result, e = a.history(q)
+		if tgerr.Is(e, "PEER_ID_INVALID") {
+			e = nil
+			var users []tg.UserClass
+			if key := a.peerKey(q.Peer); strings.HasPrefix(key, "u") {
+				if uid := number(key[1:]); uid > 0 {
+					users = append(users, a.user(uid))
+				}
+			}
+			result = &tg.MessagesMessages{Users: users}
+		}
 	case tg.UploadGetFileRequestTypeID:
 		var q tg.UploadGetFileRequest
 		if q.Decode(r.Buf) != nil {
@@ -570,7 +674,13 @@ func (w *wsArchiveRPC) OnMessage(s *tgtest.Server, r *tgtest.Request) (err error
 	case tg.ContactsGetContactsRequestTypeID:
 		result = a.archivedContacts()
 	case tg.AccountGetThemesRequestTypeID:
-		result = &tg.AccountThemesNotModified{}
+		var q tg.AccountGetThemesRequest
+		_ = q.Decode(r.Buf)
+		if q.Hash == 1 {
+			result = &tg.AccountThemesNotModified{}
+		} else {
+			result = &tg.AccountThemes{Hash: 1, Themes: defaultArchiveThemes()}
+		}
 	case tg.AccountGetAuthorizationsRequestTypeID:
 		result = &tg.AccountAuthorizations{}
 	case tg.AccountGetGlobalPrivacySettingsRequestTypeID:
