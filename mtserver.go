@@ -190,6 +190,29 @@ func (g *gateway) accept(l net.Listener) {
 	}
 }
 
+type archiveCache struct {
+	mu      sync.RWMutex
+	expires time.Time
+	users   map[int64]*tg.User
+	avatars map[string]avatarEntry
+	files   map[string]string
+}
+
+type avatarEntry struct {
+	id   int64
+	hash string
+}
+
+func (c *archiveCache) resetIfExpired() {
+	now := time.Now()
+	if now.After(c.expires) {
+		c.users = make(map[int64]*tg.User)
+		c.avatars = make(map[string]avatarEntry)
+		c.files = make(map[string]string)
+		c.expires = now.Add(30 * time.Second)
+	}
+}
+
 type archiveRPC struct {
 	gate    *gateway
 	conn    *wireConn
@@ -199,6 +222,7 @@ type archiveRPC struct {
 	archive *sql.DB
 	media   string
 	self    int64
+	cache   archiveCache
 }
 
 func (a *archiveRPC) login(token []byte, key [8]byte) (bin.Encoder, error) {

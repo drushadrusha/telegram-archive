@@ -220,11 +220,12 @@ func (w *wsArchiveRPC) login(token []byte, keyID [8]byte) (bin.Encoder, error) {
 	if access.account != "main" {
 		dir = filepath.Join("accounts", access.account)
 	}
-	source, err := sql.Open("sqlite3", "file:"+filepath.Join("data", dir, "archive.sqlite")+"?_query_only=1&_busy_timeout=3000")
+	source, err := sql.Open("sqlite3", "file:"+filepath.Join("data", dir, "archive.sqlite")+"?_query_only=1&_busy_timeout=3000&_cache_size=-32000&_mmap_size=268435456")
 	if err != nil {
 		return nil, err
 	}
-	source.SetMaxOpenConns(1)
+	source.SetMaxOpenConns(4)
+	source.SetMaxIdleConns(4)
 	if err = source.Ping(); err != nil {
 		_ = source.Close()
 		return nil, err

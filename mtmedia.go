@@ -4,20 +4,37 @@ import (
 	"fmt"
 	"github.com/gotd/td/tg"
 	"strings"
+	"time"
 )
 
 // Resolve a peer's photo only through an archived dialog or its saved roster.
 // Input locations never select arbitrary files from the object store.
 func (a *archiveRPC) avatar(peer string) (int64, string) {
+	a.cache.mu.RLock()
+	if time.Now().Before(a.cache.expires) {
+		if e, ok := a.cache.avatars[peer]; ok {
+			a.cache.mu.RUnlock()
+			return e.id, e.hash
+		}
+	}
+	a.cache.mu.RUnlock()
 	var key, hash string
 	err := a.archive.QueryRow(`select key,hash from files join (
  select avatar,0 priority from chats where archived=1 and id=?1
  union all select r.avatar,1 from roster r join chats c on c.id=r.chat where c.archived=1 and r.peer=?1
  ) on key=avatar where hash is not null and kind='Avatars' order by priority,key limit 1`, peer).Scan(&key, &hash)
 	if err != nil {
+		a.cache.mu.Lock()
+		a.cache.resetIfExpired()
+		a.cache.avatars[peer] = avatarEntry{}
+		a.cache.mu.Unlock()
 		return 0, ""
 	}
 	id := number(strings.TrimPrefix(strings.TrimPrefix(key, "userpic"), "a"))
+	a.cache.mu.Lock()
+	a.cache.resetIfExpired()
+	a.cache.avatars[peer] = avatarEntry{id: id, hash: hash}
+	a.cache.mu.Unlock()
 	return id, hash
 }
 func (a *archiveRPC) chatPhoto(peer string) tg.ChatPhotoClass {

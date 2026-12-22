@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/gotd/td/bin"
 	"github.com/gotd/td/tg"
@@ -56,6 +57,15 @@ func (a *archiveRPC) peerKey(p tg.InputPeerClass) string {
 	return ""
 }
 func (a *archiveRPC) user(id int64) *tg.User {
+	a.cache.mu.RLock()
+	if time.Now().Before(a.cache.expires) {
+		if u, ok := a.cache.users[id]; ok {
+			a.cache.mu.RUnlock()
+			cp := *u
+			return &cp
+		}
+	}
+	a.cache.mu.RUnlock()
 	key := fmt.Sprint("u", id)
 	u := &tg.User{ID: id, Self: id == a.self, Premium: id == a.self, AccessHash: id}
 	_ = a.archive.QueryRow(`select coalesce((select name from aliases where peer=?1),
@@ -71,6 +81,11 @@ func (a *archiveRPC) user(id int64) *tg.User {
 	if pic, _ := a.avatar(key); pic != 0 {
 		u.Photo = &tg.UserProfilePhoto{PhotoID: pic, DCID: archiveDC}
 	}
+	a.cache.mu.Lock()
+	a.cache.resetIfExpired()
+	cp := *u
+	a.cache.users[id] = &cp
+	a.cache.mu.Unlock()
 	return u
 }
 
@@ -368,8 +383,23 @@ func (a *archiveRPC) file(q tg.UploadGetFileRequest) (bin.Encoder, error) {
 	case *tg.InputPhotoFileLocation:
 		key = fmt.Sprint("p", loc.ID, "_", loc.ThumbSize)
 	}
-	if hash == "" && (key == "" || a.archive.QueryRow(`select hash from files f where f.key=? and hash is not null and exists(
- select 1 from refs r join chats c on c.id=r.chat join messages m on m.chat=r.chat and m.id=r.id where c.archived=1 and r.key=f.key and (exists(select 1 from json_each(m.body,'$.Assets') where json_extract(value,'$.Key')=r.key) or exists(select 1 from json_each(m.body,'$.Entities') where json_extract(value,'$.emoji')=r.key)))`, key).Scan(&hash) != nil) || len(hash) != 64 {
+	if hash == "" && key != "" {
+		a.cache.mu.RLock()
+		if time.Now().Before(a.cache.expires) {
+			hash = a.cache.files[key]
+		}
+		a.cache.mu.RUnlock()
+		if hash == "" {
+			if a.archive.QueryRow(`select hash from files f where f.key=? and hash is not null and exists(
+ select 1 from refs r join chats c on c.id=r.chat join messages m on m.chat=r.chat and m.id=r.id where c.archived=1 and r.key=f.key and (exists(select 1 from json_each(m.body,'$.Assets') where json_extract(value,'$.Key')=r.key) or exists(select 1 from json_each(m.body,'$.Entities') where json_extract(value,'$.emoji')=r.key)))`, key).Scan(&hash) == nil && len(hash) == 64 {
+				a.cache.mu.Lock()
+				a.cache.resetIfExpired()
+				a.cache.files[key] = hash
+				a.cache.mu.Unlock()
+			}
+		}
+	}
+	if len(hash) != 64 {
 		return nil, tgerr.New(400, "FILE_ID_INVALID")
 	}
 	if _, err := hex.DecodeString(hash); err != nil {

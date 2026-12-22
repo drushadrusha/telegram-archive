@@ -86,34 +86,38 @@ async function start() {
   }
 
   localStorage.clear();
-  const clearDBs = (async () => {
-    const dbs = (await indexedDB.databases?.().catch(() => [])) || [];
-    await Promise.allSettled(
-      dbs
-        .filter((db) => db.name)
-        .map(
-          (db) =>
-            new Promise<void>((resolve) => {
-              const timer = setTimeout(resolve, 600);
-              try {
-                const req = indexedDB.deleteDatabase(db.name!);
-                req.onsuccess = req.onerror = req.onblocked = () => {
+  if (launch) {
+    const clearDBs = (async () => {
+      const dbs = (await indexedDB.databases?.().catch(() => [])) || [];
+      await Promise.allSettled(
+        dbs
+          .filter((db) => db.name)
+          .map(
+            (db) =>
+              new Promise<void>((resolve) => {
+                const timer = setTimeout(resolve, 600);
+                try {
+                  const req = indexedDB.deleteDatabase(db.name!);
+                  req.onsuccess = req.onerror = req.onblocked = () => {
+                    clearTimeout(timer);
+                    resolve();
+                  };
+                } catch {
                   clearTimeout(timer);
                   resolve();
-                };
-              } catch {
-                clearTimeout(timer);
-                resolve();
-              }
-            }),
-        ),
-    );
-  })();
-  const clearCaches = caches
-    .keys()
-    .then((keys) => Promise.allSettled(keys.map((name) => caches.delete(name))))
-    .catch(() => {});
-  await Promise.all([clearDBs, clearCaches]);
+                }
+              }),
+          ),
+      );
+    })();
+    const clearCaches = caches
+      .keys()
+      .then((keys) =>
+        Promise.allSettled(keys.map((name) => caches.delete(name))),
+      )
+      .catch(() => {});
+    await Promise.all([clearDBs, clearCaches]);
+  }
 
   globalThis.__ARCHIVE_MTPROTO__ = ticket;
 
