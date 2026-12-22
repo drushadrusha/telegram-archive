@@ -1,0 +1,16 @@
+The following original files are bundled without modification.
+Names in the selector are descriptive labels for Local Archive.
+
+Telegram Web A · GPL v3 (LICENSE-WebA.txt)
+https://github.com/Ajaxy/telegram-tt/tree/ebbfd41d2f0836ab7667e011b20dcf4677ccf523
+pattern.svg from src/assets/pattern.svg
+Day and Night use the default palettes from src/util/wallpaper/index.ts
+with static gradients rendered by Local Archive.
+
+Telegram Web K · GPL v3 (LICENSE-WebK.txt)
+https://github.com/morethanwords/tweb/tree/e37907d1a27e39f07743571e68fbf13aa803f7c7
+bg.jpeg from public/assets/img/bg.jpeg (Meadow)
+
+Telegram Desktop v2.5.1 · GPL v3 with exception (LICENSE-Desktop.txt)
+https://github.com/telegramdesktop/tdesktop/tree/b1b25b0df9d285400cee786fb22639e2ff7fc4d5/Telegram/Resources/art
+bg_initial.jpg (Classic), bg.jpg (Daisies), sunrise.jpg (Sunrise)

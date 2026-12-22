@@ -1,0 +1,389 @@
+package main
+
+import (
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/gotd/td/bin"
+	"github.com/gotd/td/tg"
+	"github.com/gotd/td/tgerr"
+)
+
+// The wire view uses original IDs, local titles and a single local DC.
+// Never return the archive's Telegram access hashes or remote file references.
+func wirePeer(key string) tg.PeerClass {
+	if len(key) < 2 {
+		return nil
+	}
+	id := number(key[1:])
+	switch key[0] {
+	case 'u':
+		return &tg.PeerUser{UserID: id}
+	case 'g':
+		return &tg.PeerChat{ChatID: id}
+	case 'c':
+		return &tg.PeerChannel{ChannelID: id}
+	}
+	return nil
+}
+func inputPeer(key string) tg.InputPeerClass {
+	switch p := wirePeer(key).(type) {
+	case *tg.PeerUser:
+		return &tg.InputPeerUser{UserID: p.UserID, AccessHash: p.UserID}
+	case *tg.PeerChat:
+		return &tg.InputPeerChat{ChatID: p.ChatID}
+	case *tg.PeerChannel:
+		return &tg.InputPeerChannel{ChannelID: p.ChannelID, AccessHash: p.ChannelID}
+	}
+	return &tg.InputPeerEmpty{}
+}
+func (a *archiveRPC) peerKey(p tg.InputPeerClass) string {
+	switch v := p.(type) {
+	case *tg.InputPeerSelf:
+		return fmt.Sprint("u", a.self)
+	case *tg.InputPeerUser:
+		return fmt.Sprint("u", v.UserID)
+	case *tg.InputPeerChat:
+		return fmt.Sprint("g", v.ChatID)
+	case *tg.InputPeerChannel:
+		return fmt.Sprint("c", v.ChannelID)
+	}
+	return ""
+}
+func (a *archiveRPC) user(id int64) *tg.User {
+	key := fmt.Sprint("u", id)
+	u := &tg.User{ID: id, Self: id == a.self, AccessHash: id}
+	_ = a.archive.QueryRow(`select coalesce((select name from aliases where peer=?1),
+ (select title from chats where archived=1 and id=?1),
+ (select name from roster join chats on chats.id=roster.chat where archived=1 and roster.peer=?1 limit 1), ''),
+ coalesce((select username from roster r join chats c on c.id=r.chat where c.archived=1 and r.peer=?1 and username!='' limit 1),'')`, key).Scan(&u.FirstName, &u.Username)
+	if u.FirstName == "" {
+		u.FirstName = fmt.Sprint("User ", id)
+		if u.Self {
+			u.FirstName = "Archive owner"
+		}
+	}
+	if pic, _ := a.avatar(key); pic != 0 {
+		u.Photo = &tg.UserProfilePhoto{PhotoID: pic, DCID: archiveDC}
+	}
+	return u
+}
+
+type wireEntities struct {
+	users []tg.UserClass
+	chats []tg.ChatClass
+	seen  map[string]bool
+}
+
+func (e *wireEntities) add(a *archiveRPC, key, title, kind string) {
+	if key == "" || e.seen[key] {
+		return
+	}
+	if e.seen == nil {
+		e.seen = map[string]bool{}
+	}
+	e.seen[key] = true
+	members := 0
+	if key[0] != 'u' {
+		_ = a.archive.QueryRow("select count(*) from roster where chat=? and peer like 'u%'", key).Scan(&members)
+	}
+	switch p := wirePeer(key).(type) {
+	case *tg.PeerUser:
+		u := a.user(p.UserID)
+		if strings.HasPrefix(u.FirstName, "User ") && title != "" {
+			u.FirstName = title
+		}
+		e.users = append(e.users, u)
+	case *tg.PeerChat:
+		e.chats = append(e.chats, &tg.Chat{ID: p.ChatID, Title: title, DefaultBannedRights: tg.ChatBannedRights{SendMessages: true, SendMedia: true, InviteUsers: true, ChangeInfo: true, PinMessages: true}, Photo: a.chatPhoto(key), ParticipantsCount: members, Version: 1})
+	case *tg.PeerChannel:
+		e.chats = append(e.chats, &tg.Channel{ID: p.ChannelID, AccessHash: p.ChannelID, Title: title, DefaultBannedRights: tg.ChatBannedRights{SendMessages: true, SendMedia: true, InviteUsers: true, ChangeInfo: true, PinMessages: true}, Photo: a.chatPhoto(key), ParticipantsCount: members, Broadcast: kind == "Channel", Megagroup: kind != "Channel"})
+	}
+}
+func (a *archiveRPC) dialogs(q tg.MessagesGetDialogsRequest) (bin.Encoder, error) {
+	var res tg.MessagesDialogsSlice
+	var entities wireEntities
+	err := a.archive.QueryRow("select count(*) from chats where archived=1").Scan(&res.Count)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := a.archive.Query(`with last as (
+ select c.id,c.title,c.kind,(select id from messages where chat=c.id order by id desc limit 1) top from chats c where c.archived=1)
+ select l.id,l.title,l.kind,coalesce(m.id,0),coalesce(m.body,''),m.raw from last l left join messages m on m.chat=l.id and m.id=l.top
+ where ((?1=0 and ?2='') or coalesce(m.date,0)<?1 or (coalesce(m.date,0)=?1 and l.id>?2))
+ order by coalesce(m.date,0) desc,l.id limit ?3`, q.OffsetDate, a.peerKey(q.OffsetPeer), max(1, min(100, q.Limit)))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	type item struct {
+		key, title, kind string
+		top              int
+		body             string
+		raw              []byte
+	}
+	var items []item
+	for rows.Next() {
+		var d item
+		if err := rows.Scan(&d.key, &d.title, &d.kind, &d.top, &d.body, &d.raw); err != nil {
+			return nil, err
+		}
+		items = append(items, d)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	for _, d := range items {
+		entities.add(a, d.key, d.title, d.kind)
+		res.Dialogs = append(res.Dialogs, &tg.Dialog{Peer: wirePeer(d.key), TopMessage: d.top, ReadInboxMaxID: d.top, ReadOutboxMaxID: d.top})
+		if d.top != 0 {
+			var m Message
+			if json.Unmarshal([]byte(d.body), &m) != nil {
+				continue
+			}
+			entities.add(a, m.Sender, m.Author, "")
+			res.Messages = append(res.Messages, a.wireMessage(d.key, m, d.raw))
+		}
+	}
+	res.Users = entities.users
+	res.Chats = entities.chats
+	return &res, nil
+}
+func (a *archiveRPC) history(q tg.MessagesGetHistoryRequest) (bin.Encoder, error) {
+	key := a.peerKey(q.Peer)
+	var title, kind string
+	if key == "" || a.archive.QueryRow("select title,kind from chats where id=? and archived=1", key).Scan(&title, &kind) != nil {
+		return nil, tgerr.New(400, "PEER_ID_INVALID")
+	}
+	var res tg.MessagesMessagesSlice
+	var entities wireEntities
+	entities.add(a, key, title, kind)
+	if err := a.archive.QueryRow("select count(*) from messages where chat=?", key).Scan(&res.Count); err != nil {
+		return nil, err
+	}
+	before := int64(1) << 40
+	if q.OffsetID > 0 {
+		before = int64(q.OffsetID)
+	}
+	if q.AddOffset < 0 && q.OffsetID > 0 {
+		// Include up to -add_offset newer messages in the page.
+		var high int64
+		if err := a.archive.QueryRow("select coalesce(max(id),?2-1)+1 from (select id from messages where chat=?1 and id>=?2 order by id limit ?3)", key, before, min(100, -q.AddOffset)).Scan(&high); err != nil {
+			return nil, err
+		}
+		before = high
+	}
+	if q.MaxID > 0 {
+		before = min(before, int64(q.MaxID))
+	}
+	rows, err := a.archive.Query(`select body,raw from messages where chat=? and id<? and id>? and (?=0 or date<?) order by id desc limit ? offset ?`, key, before, q.MinID, q.OffsetDate, q.OffsetDate, min(100, max(q.Limit, 1)), max(0, q.AddOffset))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	type entry struct {
+		m   Message
+		raw []byte
+	}
+	var items []entry
+	for rows.Next() {
+		var item entry
+		var body string
+		if err = rows.Scan(&body, &item.raw); err != nil {
+			return nil, err
+		}
+		if err = json.Unmarshal([]byte(body), &item.m); err != nil {
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	if err = rows.Err(); err != nil {
+		return nil, err
+	}
+	for _, item := range items {
+		m := item.m
+		entities.add(a, m.Sender, m.Author, "")
+		res.Messages = append(res.Messages, a.wireMessage(key, m, item.raw))
+	}
+	res.Chats = entities.chats
+	res.Users = entities.users
+	return &res, nil
+}
+
+func (a *archiveRPC) wireMessage(key string, m Message, raw []byte) tg.MessageClass {
+	out := &tg.Message{ID: m.ID, Date: m.Date, PeerID: wirePeer(key), FromID: wirePeer(m.Sender), Out: m.Out, Message: m.Text, GroupedID: number(m.Album), EditDate: m.Edited}
+	if m.Reply > 0 {
+		out.ReplyTo = &tg.MessageReplyHeader{ReplyToMsgID: m.Reply, ForumTopic: m.Topic != 0, ReplyToTopID: m.Topic}
+	}
+	if m.Forward != "" {
+		out.FwdFrom = tg.MessageFwdHeader{FromName: m.Forward, Date: m.Date}
+	}
+	var source Message
+	var originalDoc *tg.Document
+	var originalMedia tg.MessageMediaClass
+	if len(raw) > 0 {
+		if obj, err := tg.DecodeMessage(&bin.Buffer{Buf: raw}); err == nil {
+			switch original := obj.(type) {
+			case *tg.Message:
+				out.Entities = original.Entities
+				originalMedia = original.Media
+				if header, ok := original.ReplyTo.(*tg.MessageReplyHeader); ok {
+					if local, ok := out.ReplyTo.(*tg.MessageReplyHeader); ok {
+						local.QuoteText = header.QuoteText
+						local.QuoteEntities = header.QuoteEntities
+						local.Quote = header.Quote
+					}
+				}
+				// Keep forward provenance, dates and presentation flags. No remote file
+				// handles or actionable inline keyboards are copied into the local view.
+				out.FwdFrom = original.FwdFrom
+				out.Views = original.Views
+				out.Forwards = original.Forwards
+				out.Pinned = original.Pinned
+				out.ViaBotID = original.ViaBotID
+				out.InvertMedia = original.InvertMedia
+				out.EditHide = original.EditHide
+				out.Post = original.Post
+				out.PostAuthor = original.PostAuthor
+				out.Reactions = original.Reactions
+				if md, ok := original.Media.(*tg.MessageMediaDocument); ok {
+					originalDoc, _ = md.Document.(*tg.Document)
+				}
+				source.media(original.Media)
+				switch original.Media.(type) {
+				case *tg.MessageMediaGeo, *tg.MessageMediaGeoLive, *tg.MessageMediaVenue:
+					m.Location = messageLocation(original)
+				}
+			case *tg.MessageService:
+				switch original.Action.(type) {
+				case *tg.MessageActionChatMigrateTo, *tg.MessageActionChannelMigrateFrom,
+					*tg.MessageActionGameScore, *tg.MessageActionPaymentSent, *tg.MessageActionScreenshotTaken,
+					*tg.MessageActionContactSignUp, *tg.MessageActionGeoProximityReached, *tg.MessageActionHistoryClear,
+					*tg.MessageActionGiftPremium, *tg.MessageActionBoostApply, *tg.MessageActionGiveawayLaunch,
+					*tg.MessageActionGiveawayResults, *tg.MessageActionRequestedPeer, *tg.MessageActionConferenceCall,
+					*tg.MessageActionTodoCompletions, *tg.MessageActionTodoAppendTasks,
+					*tg.MessageActionChatJoinedByRequest, *tg.MessageActionChannelCreate, *tg.MessageActionChatDeletePhoto, *tg.MessageActionTopicEdit, *tg.MessageActionSetMessagesTTL, *tg.MessageActionPhoneCall, *tg.MessageActionCustomAction, *tg.MessageActionChatJoinedByLink, *tg.MessageActionChatAddUser, *tg.MessageActionChatDeleteUser, *tg.MessageActionChatEditTitle, *tg.MessageActionPinMessage, *tg.MessageActionChatCreate, *tg.MessageActionTopicCreate:
+					return &tg.MessageService{ID: m.ID, Date: m.Date, PeerID: out.PeerID, FromID: out.FromID, Out: m.Out, ReplyTo: out.ReplyTo, Action: original.Action}
+				}
+			}
+		}
+	}
+	if l := m.Location; l != nil {
+		pt := &tg.GeoPoint{Lat: l.Lat, Long: l.Long}
+		out.Media = &tg.MessageMediaGeo{Geo: pt}
+		if l.Live {
+			out.Media = &tg.MessageMediaGeoLive{Geo: pt, Period: 1}
+		}
+		if l.Title != "" || l.Address != "" {
+			venue := &tg.MessageMediaVenue{Geo: pt, Title: l.Title, Address: l.Address}
+			if saved, ok := originalMedia.(*tg.MessageMediaVenue); ok {
+				venue.Provider = saved.Provider
+				venue.VenueID = saved.VenueID
+				venue.VenueType = saved.VenueType
+			}
+			out.Media = venue
+		}
+	}
+	if m.Service != "" {
+		out.Message = actions[m.Service]
+		if out.Message == "" {
+			out.Message = "Chat update"
+		}
+	}
+	if out.Message == "" && out.Media == nil && originalMedia == nil && len(m.Assets) == 0 {
+		out.Message = m.Info
+	}
+	local := archivedMedia{photos: map[int64]*tg.Photo{}, docs: map[int64]*tg.Document{}}
+	var pic *tg.Photo
+	var doc *tg.Document
+	for _, asset := range m.Assets {
+		if asset.Kind == "Emoji" {
+			continue
+		}
+		var size int64
+		if a.archive.QueryRow(`select size from files join refs using(key) where chat=? and id=? and key=? and hash is not null`, key, m.ID, asset.Key).Scan(&size) != nil {
+			continue
+		}
+		for _, other := range source.Assets {
+			if other.Key == asset.Key {
+				asset.width = other.width
+				asset.height = other.height
+			}
+		}
+		if strings.HasPrefix(asset.Key, "p") {
+			id, thumb, ok := strings.Cut(asset.Key[1:], "_")
+			if !ok {
+				continue
+			}
+			pic = &tg.Photo{ID: number(id), AccessHash: number(id), DCID: archiveDC, Date: m.Date, Sizes: []tg.PhotoSizeClass{&tg.PhotoSize{Type: thumb, W: max(asset.width, 1), H: max(asset.height, 1), Size: int(size)}}}
+			local.photos[pic.ID] = pic
+		} else if strings.HasPrefix(asset.Key, "d") {
+			asset.Size = size
+			doc = localDoc(asset, m.Date, originalDoc)
+			local.docs[doc.ID] = doc
+		}
+	}
+	if m.Service == "ChatEditPhoto" && pic != nil {
+		return &tg.MessageService{ID: m.ID, Date: m.Date, PeerID: out.PeerID, FromID: out.FromID, Out: m.Out, Action: &tg.MessageActionChatEditPhoto{Photo: pic}}
+	}
+	if media := local.rebuild(originalMedia); media != nil {
+		out.Media = media
+	} else if doc != nil {
+		out.Media = &tg.MessageMediaDocument{Document: doc, Spoiler: m.Spoiler}
+		if pic != nil {
+			out.Media.(*tg.MessageMediaDocument).VideoCover = pic
+		}
+	} else if pic != nil {
+		out.Media = &tg.MessageMediaPhoto{Photo: pic, Spoiler: m.Spoiler}
+	} else if out.Media == nil && len(m.Assets) > 0 && m.Assets[0].Kind != "Emoji" {
+		out.Message = strings.TrimSpace(out.Message + "\n[Media not archived]")
+	}
+	if out.Media == nil && out.Message == "" {
+		out.Message = m.Info
+	}
+	return out
+}
+
+func (a *archiveRPC) file(q tg.UploadGetFileRequest) (bin.Encoder, error) {
+	if q.Limit < 1 || q.Limit > 1<<20 || q.Offset < 0 {
+		return nil, tgerr.New(400, "LIMIT_INVALID")
+	}
+	var key, hash string
+	switch loc := q.Location.(type) {
+	case *tg.InputPeerPhotoFileLocation:
+		id, h := a.avatar(a.peerKey(loc.Peer))
+		if id == 0 || id != loc.PhotoID {
+			return nil, tgerr.New(400, "FILE_ID_INVALID")
+		}
+		hash = h
+	case *tg.InputDocumentFileLocation:
+		if loc.ThumbSize == "" {
+			key = fmt.Sprint("d", loc.ID)
+		}
+	case *tg.InputPhotoFileLocation:
+		key = fmt.Sprint("p", loc.ID, "_", loc.ThumbSize)
+	}
+	if hash == "" && (key == "" || a.archive.QueryRow(`select hash from files f where f.key=? and hash is not null and exists(
+ select 1 from refs r join chats c on c.id=r.chat join messages m on m.chat=r.chat and m.id=r.id where c.archived=1 and r.key=f.key and (exists(select 1 from json_each(m.body,'$.Assets') where json_extract(value,'$.Key')=r.key) or exists(select 1 from json_each(m.body,'$.Entities') where json_extract(value,'$.emoji')=r.key)))`, key).Scan(&hash) != nil) || len(hash) != 64 {
+		return nil, tgerr.New(400, "FILE_ID_INVALID")
+	}
+	if _, err := hex.DecodeString(hash); err != nil {
+		return nil, tgerr.New(400, "FILE_ID_INVALID")
+	}
+	f, err := os.Open(filepath.Join(a.media, "objects", hash[:2], hash))
+	if err != nil {
+		return nil, tgerr.New(400, "FILE_ID_INVALID")
+	}
+	defer f.Close()
+	data := make([]byte, q.Limit)
+	n, err := f.ReadAt(data, q.Offset)
+	if err != nil && err != io.EOF {
+		return nil, err
+	}
+	return &tg.UploadFile{Type: &tg.StorageFileUnknown{}, Bytes: data[:n]}, nil
+}

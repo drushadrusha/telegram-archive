@@ -1,0 +1,13 @@
+.env
+data/
+media/
+secrets/
+web/node_modules/
+web/dist/
+web/test-results/
+localarchive
+*.log
+
+archive-invite*.json
+
+webk/upstream/

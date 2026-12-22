@@ -1,0 +1,47 @@
+services:
+  archive:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${PORT:-8080}:8080"
+      - "127.0.0.1:${MTPROTO_PORT:-17300}:17300"
+    environment:
+      ARCHIVE_MT_LISTEN: "0.0.0.0:17300"
+      TG_API_ID: ${TG_API_ID:-}
+      TG_API_HASH: ${TG_API_HASH:-}
+      SECURE_COOKIE: ${SECURE_COOKIE:-false}
+    volumes:
+      - ./secrets:/run/secrets
+      - ${ARCHIVE_DATA:-./data}:/app/data
+      - ${ARCHIVE_MEDIA:-./media}:/app/media
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+
+  reader:
+    profiles: ["reader"]
+    build: .
+    command: ["--reader", "archive:17300"]
+    environment:
+      READER_DOCKER: "1"
+    ports:
+      - "127.0.0.1:8090:8090"
+    read_only: true
+    logging:
+      driver: none
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+
+  webk:
+    restart: unless-stopped
+    profiles: ["webk"]
+    build: .
+    command: ["--webk", "archive:17300"]
+    environment:
+      READER_DOCKER: "1"
+    volumes:
+      - ./webk/upstream/dist:/app/webk/upstream/dist:ro
+    ports:
+      - "127.0.0.1:8091:8091"
+    read_only: true
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]

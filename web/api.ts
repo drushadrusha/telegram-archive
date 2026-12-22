@@ -1,0 +1,190 @@
+export type Chat = {
+  alias?: string;
+  id: string;
+  title: string;
+  kind: string;
+  count?: number;
+  date?: number;
+  last?: string;
+  folder?: number;
+  archived?: number;
+  avatar?: string;
+  photo?: string;
+  thumb?: string;
+  snippet?: string;
+  rank?: number;
+  backup?: string;
+};
+export type Asset = {
+  Skipped?: boolean;
+  Key: string;
+  Name: string;
+  Mime: string;
+  Kind: string;
+  Size: number;
+  Wave?: string;
+  Width?: number;
+  Height?: number;
+  Speech?: { state: string; text?: string };
+};
+export type Entity = {
+  start: number;
+  end: number;
+  type: string;
+  url?: string;
+  emoji?: string;
+  mime?: string;
+};
+export type Geo = {
+  Lat: number;
+  Long: number;
+  Live?: boolean;
+  Title?: string;
+  Address?: string;
+};
+export type Msg = {
+  parts?: Msg[];
+  Location?: Geo;
+  Thumbnail?: string;
+  ID: number;
+  Chat: string;
+  Date: number;
+  Out: boolean;
+  Text: string;
+  Reply: number;
+  Topic: number;
+  Info: string;
+  Service: string;
+  Album: string;
+  Reactions: string[];
+  Assets: Asset[];
+  Entities: Entity[];
+  Sender: string;
+  Author: string;
+  Forward: string;
+  Edited: number;
+  Unavailable: boolean;
+  Spoiler: boolean;
+};
+export type Row = {
+  layout?: Record<string, Pick<Asset, "Width" | "Height" | "Speech">>;
+  transcript?: string;
+  body: string;
+  cursor: number;
+};
+export type Group = {
+  savedCount?: number;
+  originalCount?: number;
+  kind: string;
+  size: number;
+  count: number;
+  saved: number;
+  unknown: number;
+};
+export type Stats = {
+  excluded?: number;
+  excludedBytes?: number;
+  id?: string;
+  unsupported: number;
+  groups: Group[];
+  count: number;
+  first: number;
+  last: number;
+  total: number;
+  metadata: number;
+  saved: number;
+  required: number;
+  free: number;
+  title: string;
+  chats: Stats[];
+  linked: Chat[];
+};
+export type Job = {
+  approval: number;
+  id: number;
+  state: string;
+  phase: string;
+  progress: number;
+  issue: string;
+  estimate: string;
+  selected: string;
+  created: number;
+};
+export type Status = {
+  pace: number;
+  revision: number;
+  state: string;
+  qr: string;
+  error: string;
+  wait: number;
+  job: Job[];
+};
+const selected = sessionStorage.getItem("profile") || "";
+export const profile = /^[a-f0-9]{24}$/.test(selected) ? selected : "main";
+export const reader = /^#reader=([0-9a-f]{64})(?:&local)?$/.exec(
+  location.hash,
+)?.[1];
+export const base = reader
+  ? "/api/reader/" + reader + "/"
+  : profile === "main"
+    ? "/api/"
+    : "/api/profile/" + profile + "/";
+export function warn(e: unknown) {
+  window.dispatchEvent(
+    new CustomEvent("notice", {
+      detail: String(e instanceof Error ? e.message : e),
+    }),
+  );
+}
+export async function api<T = unknown>(
+  path: string,
+  body?: unknown,
+  signal?: AbortSignal,
+): Promise<T> {
+  const r = await fetch(
+    (path.startsWith("auth/") ||
+    path === "accounts" ||
+    path.startsWith("mtproto/")
+      ? "/api/"
+      : base) + path,
+    body === undefined
+      ? { signal }
+      : {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-Archive": "1" },
+          body: JSON.stringify(body),
+        },
+  );
+  if (!r.ok) {
+    if (r.status === 401) window.dispatchEvent(new Event("locked"));
+    throw Error((await r.text()).trim());
+  }
+  return r.json();
+}
+export const bytes = (n: number) => {
+  const i = Math.max(0, Math.min(4, Math.floor(Math.log2(n || 1) / 10)));
+  return (
+    (n / 1024 ** i).toLocaleString("en", { maximumFractionDigits: i ? 2 : 0 }) +
+    " " +
+    ["B", "KiB", "MiB", "GiB", "TiB"][i]
+  );
+};
+const dayFormatter = new Intl.DateTimeFormat("en", {
+  month: "short",
+  day: "numeric",
+  year: "numeric",
+});
+const timeFormatter = new Intl.DateTimeFormat("en-GB", {
+  hour: "2-digit",
+  minute: "2-digit",
+});
+export const day = (n: number) => dayFormatter.format(n * 1000);
+export const time = (n: number) => timeFormatter.format(n * 1000);
+export const preview = (m: Msg) =>
+  m.Service
+    ? [m.Author, m.Service].filter(Boolean).join(" ")
+    : m.Text || m.Info || m.Assets?.[0]?.Kind || "Message";
+export const color = (s: string) =>
+  ["#e87259", "#9d72df", "#50b277", "#ef9950", "#439bd8", "#d9679f"][
+    Array.from(s).reduce((n, c) => n + c.charCodeAt(0), 0) % 6
+  ];

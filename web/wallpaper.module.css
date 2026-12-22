@@ -1,0 +1,131 @@
+.backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+}
+.backdrop,
+.tile {
+  isolation: isolate;
+  background-position: center;
+  background-size: cover;
+  --scale: 540px;
+  --day:
+    radial-gradient(ellipse at 5% 100%, #83b28f, transparent 70%),
+    radial-gradient(ellipse at 100% 0%, #8eba89, transparent 70%),
+    linear-gradient(130deg, #c5d3b0, #bdcd8c);
+  --night:
+    radial-gradient(ellipse at 0% 100%, #4f5bd5, transparent 75%),
+    radial-gradient(ellipse at 100% 0%, #fec496, transparent 65%),
+    linear-gradient(125deg, #962fbf, #dd6cb9);
+}
+[data-wallpaper="Day"],
+[data-wallpaper="Auto"] {
+  background-image: var(--day);
+  --ink-pattern: #325c29;
+  --strength: 0.21;
+}
+[data-wallpaper="Night"],
+:global(html[data-theme="Dark"]) [data-wallpaper="Auto"] {
+  background: #0f0f10;
+  --ink-pattern: var(--night);
+  --strength: 0.24;
+}
+@media (prefers-color-scheme: dark) {
+  :global(html[data-theme="System"]) [data-wallpaper="Auto"] {
+    background: #0f0f10;
+    --ink-pattern: var(--night);
+    --strength: 0.24;
+  }
+}
+:is(
+  [data-wallpaper="Day"],
+  [data-wallpaper="Auto"],
+  [data-wallpaper="Night"]
+)::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: var(--ink-pattern);
+  mask: url("/wallpapers/pattern.svg") center / var(--scale) auto repeat;
+  opacity: var(--strength);
+}
+[data-wallpaper="Classic"] {
+  background-image: url("/wallpapers/bg_initial.jpg");
+  background-size: var(--scale) auto;
+}
+[data-wallpaper="Daisies"] {
+  background-image: url("/wallpapers/bg.jpg");
+}
+[data-wallpaper="Meadow"] {
+  background-image: url("/wallpapers/bg.jpeg");
+}
+[data-wallpaper="Sunrise"] {
+  background-image: url("/wallpapers/sunrise.jpg");
+}
+.heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+}
+.heading button {
+  font-size: 14px;
+  padding: 8px 4px;
+  gap: 4px;
+}
+.heading svg {
+  width: 16px;
+}
+.grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+.grid button {
+  font-size: 14px;
+  flex-direction: column;
+  color: var(--ink);
+  padding: 0 0 5px;
+  gap: 6px;
+}
+.grid button[aria-pressed="true"] {
+  color: var(--blue);
+}
+.tile {
+  --scale: 215px;
+  display: block;
+  width: 100%;
+  aspect-ratio: 1.55;
+  border-radius: 12px;
+  overflow: hidden;
+  position: relative;
+  box-shadow: inset 0 0 0 1px #0001;
+}
+.tile svg {
+  position: absolute;
+  bottom: 6px;
+  right: 6px;
+  background: #0878c4;
+  color: white;
+  width: 24px;
+  height: 24px;
+  padding: 3px;
+  border-radius: 50%;
+  outline: 2px solid white;
+}
+@media (max-width: 480px) {
+  .grid {
+    gap: 8px;
+  }
+  .heading h3 {
+    font-size: 16px;
+  }
+  .heading button {
+    font-size: 13px;
+  }
+  .tile {
+    aspect-ratio: 1.15;
+  }
+}
