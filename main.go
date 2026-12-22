@@ -323,7 +323,7 @@ func handler(w http.ResponseWriter, r *http.Request) {
 		case "/api/accounts":
 			out = rows("select id,label,display,owner from accounts order by rowid")
 		case "/api/mtproto/epoch":
-			out = M{"bootId": serverBootID}
+			out = M{"bootId": currentBootID()}
 		case "/api/settings/app":
 			out = M{
 				"whisperUrl": get("whisper_url"),

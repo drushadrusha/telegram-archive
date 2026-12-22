@@ -10,8 +10,10 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/coder/websocket"
@@ -123,6 +125,11 @@ type customWSListener struct {
 }
 
 var serverBootID = random()[:16]
+var archiveDataVersion atomic.Int64
+
+func currentBootID() string {
+	return serverBootID + "-" + strconv.FormatInt(archiveDataVersion.Load(), 10)
+}
 
 type customWSConn struct {
 	closed  tdsync.Ready

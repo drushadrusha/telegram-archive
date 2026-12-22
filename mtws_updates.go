@@ -97,10 +97,14 @@ func enqueueTranscript(account, key string) error {
 }
 
 func (g *gateway) notifyImported(account string, chatIDs []string) {
+	if len(chatIDs) == 0 {
+		return
+	}
+	archiveDataVersion.Add(1)
 	g.Lock()
 	rpc := g.wsRPC
 	g.Unlock()
-	if rpc == nil || rpc.srv == nil || len(chatIDs) == 0 {
+	if rpc == nil || rpc.srv == nil {
 		return
 	}
 	rpc.sessions.Range(func(_, v any) bool {
@@ -115,8 +119,10 @@ func (g *gateway) notifyImported(account string, chatIDs []string) {
 
 		sess.mu.Lock()
 		tgSess, has := sess.updatesSess, sess.hasUpdates
+		fallbackSess, hasFallback := sess.tgSess, sess.hasSess
+		usedUpdates := has
 		if !has {
-			tgSess, has = sess.tgSess, sess.hasSess
+			tgSess, has = fallbackSess, hasFallback
 		}
 		if sess.pts == 0 {
 			sess.pts = 1
@@ -182,13 +188,28 @@ func (g *gateway) notifyImported(account string, chatIDs []string) {
 				sess.mu.Unlock()
 				chats := append(entities.chats, data.GetChats()...)
 				users := append(entities.users, data.GetUsers()...)
-				if err := rpc.srv.Send(ctx, tgSess, tgtest.MessageFromServer, &tg.Updates{
+				upd := &tg.Updates{
 					Updates: updates,
 					Chats:   chats,
 					Users:   users,
 					Date:    now,
 					Seq:     curSeq,
-				}); err != nil {
+				}
+				if err := rpc.srv.Send(ctx, tgSess, tgtest.MessageFromServer, upd); err != nil {
+					if usedUpdates && hasFallback && fallbackSess.ID != tgSess.ID {
+						sess.mu.Lock()
+						if sess.updatesSess.ID == tgSess.ID {
+							sess.hasUpdates = false
+						}
+						sess.mu.Unlock()
+						tgSess = fallbackSess
+						usedUpdates = false
+						if retryErr := rpc.srv.Send(ctx, tgSess, tgtest.MessageFromServer, upd); retryErr == nil {
+							continue
+						} else {
+							err = retryErr
+						}
+					}
 					log.Printf("notifyImported(%s) send failed: %v", chat, err)
 				}
 			}

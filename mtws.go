@@ -268,7 +268,7 @@ func (w *wsArchiveRPC) OnMessage(s *tgtest.Server, r *tgtest.Request) (err error
 	sess.lastSeen = time.Now()
 	sess.tgSess = r.Session
 	sess.hasSess = true
-	if id == tg.UpdatesGetStateRequestTypeID || id == tg.MessagesGetDialogsRequestTypeID {
+	if id == tg.UpdatesGetStateRequestTypeID || id == tg.UpdatesGetDifferenceRequestTypeID || id == tg.MessagesGetDialogsRequestTypeID {
 		sess.updatesSess = r.Session
 		sess.hasUpdates = true
 	}

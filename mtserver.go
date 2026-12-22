@@ -384,7 +384,7 @@ func mtTicket(r *http.Request, account string) connectionProfile {
 		panic("Cannot open MTProto listener. Check the port and pending invites.")
 	}
 	profile.WSURL = wsURLFromRequest(r)
-	profile.BootID = serverBootID
+	profile.BootID = currentBootID()
 	dir := ""
 	if account != "main" {
 		dir = filepath.Join("accounts", account)
