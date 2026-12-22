@@ -195,7 +195,7 @@ func handler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !strings.HasPrefix(p, "/api/") {
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data: blob: https://tile.openstreetmap.org; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'self' http://127.0.0.1:8091 http://localhost:8091")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; media-src 'self' blob:; img-src 'self' data: blob: https://tile.openstreetmap.org; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'self' http://127.0.0.1:8091 http://localhost:8091")
 		http.FileServer(http.Dir("web/dist")).ServeHTTP(w, r)
 		return
 	}
@@ -224,7 +224,7 @@ func handler(w http.ResponseWriter, r *http.Request) {
 	if r.Method == "POST" {
 		switch p {
 		case "/api/stories":
-			out = archiveStoryPage(r.Context(), int(b.ID))
+			archiveSelectedStory(r.Context(), int(b.ID))
 		case "/api/mtproto/ticket", "/api/mtproto/open", "/api/mtproto/stop":
 			if profileID != "main" {
 				http.NotFound(w, r)
@@ -301,6 +301,11 @@ func handler(w http.ResponseWriter, r *http.Request) {
 		}
 	} else {
 		switch p {
+		case "/api/stories/account":
+			out = accountStories(r.Context(), int(number(r.URL.Query().Get("offset"))))
+		case "/api/stories/preview":
+			previewStory(w, r, int(number(r.URL.Query().Get("id"))))
+			return
 		case "/api/stories":
 			out = rows("select id,date,caption,key,kind from stories order by date desc,id desc")
 		case "/api/events":

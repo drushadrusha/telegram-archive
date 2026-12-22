@@ -2,6 +2,9 @@ package main
 
 import (
 	"context"
+	"github.com/gotd/td/telegram"
+	"net/http"
+	"strconv"
 	"sync"
 
 	"github.com/gotd/td/tg"
@@ -9,25 +12,33 @@ import (
 
 var storySync sync.Mutex
 
-func archiveStoryPage(ctx context.Context, offset int) M {
-	if offset < 0 {
-		panic("Invalid story offset.")
-	}
-	if !storySync.TryLock() {
-		panic("Story archive is already syncing.")
-	}
-	defer storySync.Unlock()
+func storyClient() *telegram.Client {
 	live.Lock()
-	c, ready := live.client, live.state == "ready" || live.state == "loading"
-	live.Unlock()
-	if c == nil || !ready {
+	defer live.Unlock()
+	if live.client == nil || live.state != "ready" && live.state != "loading" {
 		panic("Connect the Telegram account in Archive Manager first.")
 	}
-	page, err := c.API().StoriesGetStoriesArchive(ctx, &tg.StoriesGetStoriesArchiveRequest{Peer: &tg.InputPeerSelf{}, OffsetID: offset, Limit: 10})
+	return live.client
+}
+func storyAsset(s *tg.StoryItem) Asset {
+	switch m := s.Media.(type) {
+	case *tg.MessageMediaPhoto:
+		return photo(m.Photo)
+	case *tg.MessageMediaDocument:
+		return document(m.Document)
+	}
+	return Asset{}
+}
+func accountStories(ctx context.Context, offset int) M {
+	if offset < 0 {
+		panic("Invalid offset.")
+	}
+	page, err := storyClient().API().StoriesGetStoriesArchive(ctx, &tg.StoriesGetStoriesArchiveRequest{Peer: &tg.InputPeerSelf{}, OffsetID: offset, Limit: 24})
 	if err != nil {
 		panic(problem(err))
 	}
-	next, skipped := 0, 0
+	list := []M{}
+	next := 0
 	for _, item := range page.Stories {
 		id := item.GetID()
 		if id <= 0 || offset > 0 && id >= offset {
@@ -36,35 +47,69 @@ func archiveStoryPage(ctx context.Context, offset int) M {
 		if next == 0 || id < next {
 			next = id
 		}
-		story, ok := item.(*tg.StoryItem)
-		if !ok {
-			skipped++
-			continue
-		}
-		var asset Asset
-		switch m := story.Media.(type) {
-		case *tg.MessageMediaPhoto:
-			asset = photo(m.Photo)
-		case *tg.MessageMediaDocument:
-			asset = document(m.Document)
-		}
-		if asset.loc == nil {
-			skipped++
-			continue
-		}
-		key := "story-" + asset.Key
-		run("insert into files(key,kind,size,location,dc) values(?,?,?,?,?) on conflict(key) do update set location=excluded.location,dc=excluded.dc", key, asset.Kind, asset.Size, encode(asset.loc), asset.dc)
-		hash := val("select hash from files where key=?", key)
-		if len(hash) != 64 || !exists(hash, asset.Size) {
-			inv, err := c.FileDC(ctx, asset.dc)
-			if err == nil {
-				err = fetchVia(ctx, c, inv, 0, key)
-			}
-			if err != nil {
-				panic(problem(err))
+		if s, ok := item.(*tg.StoryItem); ok {
+			a := storyAsset(s)
+			if a.loc != nil {
+				list = append(list, M{"id": id, "caption": s.Caption, "date": s.Date, "kind": a.Kind, "thumb": embeddedPhoto(&tg.Message{Media: s.Media})})
 			}
 		}
-		run("insert or replace into stories(id,date,caption,key,kind,raw) values(?,?,?,?,?,?)", id, story.Date, story.Caption, key, asset.Kind, encode(story))
 	}
-	return M{"next": next, "skipped": skipped}
+	return M{"stories": list, "next": next}
+}
+func selectedStory(ctx context.Context, c *telegram.Client, id int) (*tg.StoryItem, Asset) {
+	if id <= 0 {
+		panic("Select a story.")
+	}
+	res, err := c.API().StoriesGetStoriesByID(ctx, &tg.StoriesGetStoriesByIDRequest{Peer: &tg.InputPeerSelf{}, ID: []int{id}})
+	if err != nil {
+		panic(problem(err))
+	}
+	for _, item := range res.Stories {
+		if s, ok := item.(*tg.StoryItem); ok && s.ID == id {
+			a := storyAsset(s)
+			if a.loc != nil {
+				return s, a
+			}
+		}
+	}
+	panic("Story is no longer available.")
+}
+func previewStory(w http.ResponseWriter, r *http.Request, id int) {
+	ctx := r.Context()
+	c := storyClient()
+	_, asset := selectedStory(ctx, c, id)
+	inv, err := c.FileDC(ctx, asset.dc)
+	if err != nil {
+		panic(problem(err))
+	}
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("Content-Disposition", "attachment")
+	if asset.Size > 0 {
+		w.Header().Set("Content-Length", strconv.FormatInt(asset.Size, 10))
+	}
+	_, err = c.DownloadVia(inv, asset.loc).WithThreads(1).WithSize(asset.Size).Stream(ctx, w)
+	if err != nil {
+		return
+	}
+}
+func archiveSelectedStory(ctx context.Context, id int) {
+	if !storySync.TryLock() {
+		panic("Story archive is already syncing.")
+	}
+	defer storySync.Unlock()
+	c := storyClient()
+	story, asset := selectedStory(ctx, c, id)
+	key := "story-" + asset.Key
+	run("insert into files(key,kind,size,location,dc) values(?,?,?,?,?) on conflict(key) do update set location=excluded.location,dc=excluded.dc", key, asset.Kind, asset.Size, encode(asset.loc), asset.dc)
+	hash := val("select hash from files where key=?", key)
+	if len(hash) != 64 || !exists(hash, asset.Size) {
+		inv, err := c.FileDC(ctx, asset.dc)
+		if err == nil {
+			err = fetchVia(ctx, c, inv, 0, key)
+		}
+		if err != nil {
+			panic(problem(err))
+		}
+	}
+	run("insert or replace into stories(id,date,caption,key,kind,raw) values(?,?,?,?,?,?)", id, story.Date, story.Caption, key, asset.Kind, encode(story))
 }

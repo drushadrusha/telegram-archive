@@ -147,7 +147,7 @@ Stop the separate frontend with `docker compose stop webk`. The optional web/web
 
 ### Profile stories
 
-Open the pinned **Story Archive** bot in the local Telegram Web client and launch its mini app. Select the local account and press **Archive my stories**. The account must first be connected in Archive Manager. Keep the app open during the sync. Photos, videos, dates and captions are saved in that account’s local archive. You can reopen the mini app to browse saved stories after disconnecting Telegram. Run the sync again to pick up new stories and edits.
+Open the pinned **Story Archive** bot in the local Telegram Web client and launch its mini app. Select the local account and open **My stories**. Click a tile to preview it, tick the stories to keep, then press **Archive selected**. The account must first be connected in Archive Manager. Keep the app open during the sync. Photos, videos, dates and captions are saved in that account’s local archive. You can reopen the mini app to browse saved stories after disconnecting Telegram. Run the sync again to pick up new stories and edits.
 
 ### Emoji
 
