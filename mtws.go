@@ -804,19 +804,25 @@ type customWSListener struct {
 	closed *tdsync.Ready
 }
 
+var serverBootID = random()[:16]
+
 type customWSConn struct {
 	closed  tdsync.Ready
 	reader  io.Reader
 	writer  io.Writer
+	writeMu sync.Mutex
 	pending []byte
 	net.Conn
 }
 
 func (c *customWSConn) Read(p []byte) (int, error) { return c.reader.Read(p) }
 func (c *customWSConn) Write(p []byte) (int, error) {
-	// gotd's Abridged/Intermediate codecs write the 1- or 4-byte length header
-	// separately from the payload; coalesce header + payload into one WS frame.
-	if (len(p) == 1 || len(p) == 4) && len(c.pending) == 0 {
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
+	// gotd's Abridged codec writes the 1-byte length header or 4-byte 0x7f-prefixed
+	// length header separately from the payload; coalesce header + payload into one
+	// WS frame without ever buffering standalone 4-byte protocol errors (e.g. -404).
+	if len(c.pending) == 0 && (len(p) == 1 || (len(p) == 4 && p[0] == 0x7f)) {
 		c.pending = append(c.pending[:0], p...)
 		return len(p), nil
 	}

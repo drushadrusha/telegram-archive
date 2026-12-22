@@ -7,6 +7,7 @@ export type ArchiveTicket = {
   layer: number;
   wsUrl: string;
   userId?: number;
+  bootId?: string;
 };
 
 declare global {
@@ -129,14 +130,29 @@ async function start() {
     window.opener = null;
     freshAuth = true;
   } else {
-    // Allow seamless F5 reload within the same tab using the active MTProto authKey.
+    // Allow seamless F5 reload within the same tab using the active MTProto authKey,
+    // unless the archive server restarted (in-memory auth keys are ephemeral).
     const savedMeta = sessionStorage.getItem(RECONNECT_KEY);
     const savedSession = sessionStorage.getItem(SESSION_KEY);
+    let canReuse = false;
     if (savedMeta && savedSession) {
-      ticket = JSON.parse(savedMeta) as ArchiveTicket;
-      globalThis.__ARCHIVE_SESSION__ = JSON.parse(savedSession);
-      globalThis.__ARCHIVE_AUTH_DONE__ = true;
-    } else {
+      const parsed = JSON.parse(savedMeta) as ArchiveTicket;
+      try {
+        const res = await fetch("/api/mtproto/epoch");
+        if (res.ok) {
+          const { bootId } = (await res.json()) as { bootId?: string };
+          canReuse = Boolean(bootId && parsed.bootId === bootId);
+        }
+      } catch {
+        canReuse = false;
+      }
+      if (canReuse) {
+        ticket = parsed;
+        globalThis.__ARCHIVE_SESSION__ = JSON.parse(savedSession);
+        globalThis.__ARCHIVE_AUTH_DONE__ = true;
+      }
+    }
+    if (!canReuse) {
       // Direct visit to http://127.0.0.1:8091/: auto-connect if already unlocked,
       // otherwise show an inline archive password prompt.
       const direct = await requestTicket();
@@ -157,6 +173,7 @@ async function start() {
         layer: ticket.layer,
         wsUrl: ticket.wsUrl,
         userId: ticket.userId,
+        bootId: ticket.bootId,
       }),
     );
     globalThis.__ARCHIVE_RSA__ = parseRSAPublicKeyPEM(ticket.publicKey);

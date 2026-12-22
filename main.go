@@ -314,6 +314,8 @@ func handler(w http.ResponseWriter, r *http.Request) {
 			return
 		case "/api/accounts":
 			out = rows("select id,label,display,owner from accounts order by rowid")
+		case "/api/mtproto/epoch":
+			out = M{"bootId": serverBootID}
 		case "/api/status":
 			out = status()
 		case "/api/storage":

@@ -33,6 +33,7 @@ type connectionProfile struct {
 	DC        int    `json:"dc"`
 	WSURL     string `json:"wsUrl,omitempty"`
 	UserID    int64  `json:"userId,omitempty"`
+	BootID    string `json:"bootId,omitempty"`
 }
 type grant struct {
 	account, cookie string
@@ -375,6 +376,7 @@ func mtTicket(r *http.Request, account string) connectionProfile {
 		panic("Cannot open MTProto listener. Check the port and pending invites.")
 	}
 	profile.WSURL = wsURLFromRequest(r)
+	profile.BootID = serverBootID
 	dir := ""
 	if account != "main" {
 		dir = filepath.Join("accounts", account)
