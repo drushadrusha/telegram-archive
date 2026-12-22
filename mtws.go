@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"os"
@@ -785,6 +786,7 @@ func (w *wsArchiveRPC) OnMessage(s *tgtest.Server, r *tgtest.Request) (err error
 			}
 			msgID, wireMsg, err := a.forwardMessageToSaved(fromKey, srcID)
 			if err != nil {
+				log.Printf("forwardMessageToSaved(%s, %d): %v", fromKey, srcID, err)
 				continue
 			}
 			updates = append(updates,

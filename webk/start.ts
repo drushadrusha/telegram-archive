@@ -226,13 +226,22 @@ async function start() {
   const selfId = Number(ticket.userId || 999999999999);
   const style = document.createElement("style");
   style.textContent = `
-    .chat:not(:has(.topbar [data-peer-id="${selfId}"])) .chat-input,
-    .chat:not(:has(.topbar [data-peer-id="${selfId}"])) .btn-send,
+    body:not(.is-saved-chat) .chat-input,
+    body:not(.is-saved-chat) .btn-send,
     .btn-new-message,#new-menu,.btn-update,.archive-session ~ .sr-only{display:none!important}
     .archive-session{flex:none;width:36px;height:36px;display:grid;place-items:center;color:var(--secondary-text-color,#777);background:none;border-radius:50%;cursor:pointer}
     .archive-session:hover{background:var(--light-secondary-text-color,#eee)}
     #column-left .input-search{min-width:0}
   `;
+  const syncSavedChat = () => {
+    const peerEl = document.querySelector(".chat.active .topbar [data-peer-id]");
+    document.body.classList.toggle(
+      "is-saved-chat",
+      peerEl?.getAttribute("data-peer-id") === String(selfId),
+    );
+  };
+  window.addEventListener("hashchange", syncSavedChat);
+  setInterval(syncSavedChat, 300);
   const timer = setInterval(() => {
     const field = document.querySelector("#column-left .input-search");
     if (
