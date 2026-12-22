@@ -15,7 +15,9 @@ func archiveAppURL() string {
 	if v := os.Getenv("ARCHIVE_PUBLIC_URL"); v != "" {
 		return v
 	}
-	return "http://127.0.0.1:8080/miniapp/"
+	// Use localhost:8080 (different origin from 127.0.0.1:8080, same single port)
+	// so Web K grants the Mini App iframe allow-same-origin for storage and API calls.
+	return "http://localhost:8080/miniapp/"
 }
 
 const storyBotID int64 = 777000101

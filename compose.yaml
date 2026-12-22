@@ -9,7 +9,7 @@ services:
       TG_API_ID: ${TG_API_ID:-}
       TG_API_HASH: ${TG_API_HASH:-}
       SECURE_COOKIE: ${SECURE_COOKIE:-false}
-      WHISPER_URL: ${WHISPER_URL:-}
+      WHISPER_URL: ${WHISPER_URL:-http://whisper:8080/inference}
     volumes:
       - ./secrets:/run/secrets
       - ${ARCHIVE_DATA:-./data}:/app/data
@@ -19,7 +19,6 @@ services:
     cap_drop: [ALL]
 
   whisper:
-    profiles: ["whisper"]
     image: ghcr.io/ggml-org/whisper.cpp:main
     restart: unless-stopped
     command:
