@@ -417,10 +417,24 @@ func (a *archiveRPC) file(q tg.UploadGetFileRequest) (bin.Encoder, error) {
 	}
 	if hash == "" {
 		if loc, ok := q.Location.(*tg.InputPhotoFileLocation); ok {
-			if a.archive.QueryRow(`select hash from files where kind='Avatars' and hash is not null and key in (?,?) limit 1`, fmt.Sprint("userpic", loc.ID), fmt.Sprint("a", loc.ID)).Scan(&hash) != nil || len(hash) != 64 {
-				// Also support story photo where client requests any thumb size or empty thumb size.
-				prefix := fmt.Sprintf("story-p%d_%%", loc.ID)
-				_ = a.archive.QueryRow(`select f.hash from files f join stories s on s.key=f.key where f.key like ? and f.hash is not null limit 1`, prefix).Scan(&hash)
+			cacheKey := fmt.Sprintf("photo_fallback_%d", loc.ID)
+			a.cache.mu.RLock()
+			if time.Now().Before(a.cache.expires) {
+				hash = a.cache.files[cacheKey]
+			}
+			a.cache.mu.RUnlock()
+			if hash == "" {
+				if a.archive.QueryRow(`select hash from files where kind='Avatars' and hash is not null and key in (?,?) limit 1`, fmt.Sprint("userpic", loc.ID), fmt.Sprint("a", loc.ID)).Scan(&hash) != nil || len(hash) != 64 {
+					// Also support story photo where client requests any thumb size or empty thumb size.
+					prefix := fmt.Sprintf("story-p%d_%%", loc.ID)
+					_ = a.archive.QueryRow(`select f.hash from files f join stories s on s.key=f.key where f.key like ? and f.hash is not null limit 1`, prefix).Scan(&hash)
+				}
+				if len(hash) == 64 {
+					a.cache.mu.Lock()
+					a.cache.resetIfExpired()
+					a.cache.files[cacheKey] = hash
+					a.cache.mu.Unlock()
+				}
 			}
 		}
 	}

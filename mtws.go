@@ -95,10 +95,7 @@ func defaultArchiveWallPapers() []tg.WallPaperClass {
 	}
 }
 
-var (
-	langPackCacheMu sync.Mutex
-	langPackCache   = map[string][]byte{}
-)
+var langPackCache = newDiskCache(filepath.Join("data", "langpack"))
 
 func liveLangPackClient() *tg.Client {
 	live.Lock()
@@ -110,30 +107,11 @@ func liveLangPackClient() *tg.Client {
 }
 
 func loadLangCacheFile(name string) ([]byte, bool) {
-	langPackCacheMu.Lock()
-	if b, ok := langPackCache[name]; ok {
-		langPackCacheMu.Unlock()
-		return b, true
-	}
-	langPackCacheMu.Unlock()
-	b, err := os.ReadFile(filepath.Join("data", "langpack", name+".bin"))
-	if err != nil || len(b) == 0 {
-		return nil, false
-	}
-	langPackCacheMu.Lock()
-	langPackCache[name] = b
-	langPackCacheMu.Unlock()
-	return b, true
+	return langPackCache.get(name)
 }
 
 func saveLangCacheFile(name string, data []byte) {
-	langPackCacheMu.Lock()
-	langPackCache[name] = data
-	langPackCacheMu.Unlock()
-	dir := filepath.Join("data", "langpack")
-	if os.MkdirAll(dir, 0700) == nil {
-		_ = os.WriteFile(filepath.Join(dir, name+".bin"), data, 0600)
-	}
+	langPackCache.set(name, data)
 }
 
 func defaultArchiveThemes() []tg.Theme {

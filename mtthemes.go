@@ -20,14 +20,12 @@ const (
 )
 
 var (
-	themeCacheMu     sync.Mutex
-	themesFetchMu    sync.Mutex
-	cachedThemes     []byte
-	cachedWallPapers []byte
+	themesFetchMu sync.Mutex
+	themeCache    = newDiskCache(filepath.Join("data", "themes"))
 )
 
 func themesCacheDir() string {
-	return filepath.Join("data", "themes")
+	return themeCache.dir
 }
 
 func themeFilePath(docID int64) string {
@@ -44,48 +42,11 @@ func liveTelegramClient() *telegram.Client {
 }
 
 func readThemeCache(name string) ([]byte, bool) {
-	themeCacheMu.Lock()
-	var mem []byte
-	if name == "themes-macos" {
-		mem = cachedThemes
-	} else if name == "wallpapers" {
-		mem = cachedWallPapers
-	}
-	themeCacheMu.Unlock()
-	if len(mem) > 0 {
-		return mem, true
-	}
-	data, err := os.ReadFile(filepath.Join(themesCacheDir(), name+".bin"))
-	if err != nil || len(data) == 0 {
-		return nil, false
-	}
-	themeCacheMu.Lock()
-	if name == "themes-macos" {
-		cachedThemes = data
-	} else if name == "wallpapers" {
-		cachedWallPapers = data
-	}
-	themeCacheMu.Unlock()
-	return data, true
+	return themeCache.get(name)
 }
 
 func writeThemeCache(name string, data []byte) {
-	dir := themesCacheDir()
-	if os.MkdirAll(dir, 0700) != nil {
-		return
-	}
-	tmp := filepath.Join(dir, name+".bin.tmp")
-	dst := filepath.Join(dir, name+".bin")
-	if os.WriteFile(tmp, data, 0600) == nil {
-		_ = os.Rename(tmp, dst)
-	}
-	themeCacheMu.Lock()
-	if name == "themes-macos" {
-		cachedThemes = data
-	} else if name == "wallpapers" {
-		cachedWallPapers = data
-	}
-	themeCacheMu.Unlock()
+	themeCache.set(name, data)
 }
 
 func downloadThemeDoc(ctx context.Context, client *telegram.Client, doc *tg.Document) bool {
