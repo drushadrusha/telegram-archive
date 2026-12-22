@@ -323,7 +323,14 @@ async function start() {
     );
   };
   window.addEventListener("hashchange", syncSavedChat);
-  setInterval(syncSavedChat, 300);
+  const centerObserver = new MutationObserver(syncSavedChat);
+  centerObserver.observe(document.body, {
+    childList: true,
+    subtree: true,
+    attributes: true,
+    attributeFilter: ["data-peer-id", "class"],
+  });
+  syncSavedChat();
   const timer = setInterval(() => {
     const field = document.querySelector("#column-left .input-search");
     if (

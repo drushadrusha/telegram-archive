@@ -121,6 +121,45 @@ type wireEntities struct {
 	seen  map[string]bool
 }
 
+func (a *archiveRPC) memberCount(key string) int {
+	a.cache.mu.RLock()
+	if time.Now().Before(a.cache.expires) {
+		if n, ok := a.cache.members[key]; ok {
+			a.cache.mu.RUnlock()
+			return n
+		}
+	}
+	a.cache.mu.RUnlock()
+	var n int
+	_ = a.archive.QueryRow("select count(*) from roster where chat=? and peer like 'u%'", key).Scan(&n)
+	a.cache.mu.Lock()
+	a.cache.resetIfExpired()
+	a.cache.members[key] = n
+	a.cache.mu.Unlock()
+	return n
+}
+
+func (a *archiveRPC) assetSize(chat string, msgID int, assetKey string) (int64, bool) {
+	ck := fmt.Sprintf("%s:%d:%s", chat, msgID, assetKey)
+	a.cache.mu.RLock()
+	if time.Now().Before(a.cache.expires) {
+		if sz, ok := a.cache.sizes[ck]; ok {
+			a.cache.mu.RUnlock()
+			return sz, sz > 0
+		}
+	}
+	a.cache.mu.RUnlock()
+	var size int64
+	if a.archive.QueryRow(`select size from files join refs using(key) where chat=? and id=? and key=? and hash is not null`, chat, msgID, assetKey).Scan(&size) != nil {
+		size = -1
+	}
+	a.cache.mu.Lock()
+	a.cache.resetIfExpired()
+	a.cache.sizes[ck] = size
+	a.cache.mu.Unlock()
+	return size, size > 0
+}
+
 func (e *wireEntities) add(a *archiveRPC, key, title, kind string) {
 	if key == "" || e.seen[key] {
 		return
@@ -131,7 +170,7 @@ func (e *wireEntities) add(a *archiveRPC, key, title, kind string) {
 	e.seen[key] = true
 	members := 0
 	if key[0] != 'u' {
-		_ = a.archive.QueryRow("select count(*) from roster where chat=? and peer like 'u%'", key).Scan(&members)
+		members = a.memberCount(key)
 	}
 	switch p := wirePeer(key).(type) {
 	case *tg.PeerUser:
@@ -346,8 +385,8 @@ func (a *archiveRPC) wireMessage(key string, m Message, raw []byte) tg.MessageCl
 		if asset.Kind == "Emoji" {
 			continue
 		}
-		var size int64
-		if a.archive.QueryRow(`select size from files join refs using(key) where chat=? and id=? and key=? and hash is not null`, key, m.ID, asset.Key).Scan(&size) != nil {
+		size, ok := a.assetSize(key, m.ID, asset.Key)
+		if !ok {
 			continue
 		}
 		for _, other := range source.Assets {

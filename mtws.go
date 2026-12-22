@@ -47,6 +47,7 @@ type wsSession struct {
 	hasUpdates  bool
 	pts         int
 	seq         int
+	lastSeen    time.Time
 }
 
 func (s *wsSession) close() {
@@ -64,33 +65,65 @@ type wsArchiveRPC struct {
 }
 
 func (a *archiveRPC) archivedContacts() *tg.ContactsContacts {
-	rows, err := a.archive.Query(`select distinct peer from (
- select id as peer from chats where archived=1 and id like 'u%'
- union all
- select r.peer from roster r join chats c on c.id=r.chat where c.archived=1 and r.peer like 'u%'
- union all
- select peer from aliases where peer like 'u%'
-) limit 500`)
+	rows, err := a.archive.Query(`with peers as (
+ select distinct peer from (
+  select id as peer from chats where archived=1 and id like 'u%'
+  union all
+  select r.peer from roster r join chats c on c.id=r.chat where c.archived=1 and r.peer like 'u%'
+  union all
+  select peer from aliases where peer like 'u%'
+ ) limit 500
+)
+select p.peer,
+ coalesce((select name from aliases where peer=p.peer),
+  (select title from chats where archived=1 and id=p.peer),
+  (select r.name from roster r join chats c on c.id=r.chat where c.archived=1 and r.peer=p.peer limit 1), ''),
+ coalesce((select r.username from roster r join chats c on c.id=r.chat where c.archived=1 and r.peer=p.peer and r.username!='' limit 1), ''),
+ coalesce((select f.key from files f join (
+  select avatar, 0 priority from chats where archived=1 and id=p.peer
+  union all
+  select r.avatar, 1 from roster r join chats c on c.id=r.chat where c.archived=1 and r.peer=p.peer
+ ) av on f.key=av.avatar where f.hash is not null and f.kind='Avatars' order by av.priority, f.key limit 1), '')
+from peers p`)
 	if err != nil {
 		return &tg.ContactsContacts{}
 	}
 	defer rows.Close()
 	out := &tg.ContactsContacts{}
 	seen := map[int64]bool{}
+	a.cache.mu.Lock()
+	a.cache.resetIfExpired()
 	for rows.Next() {
-		var peer string
-		if rows.Scan(&peer) != nil || len(peer) < 2 || peer[0] != 'u' {
+		var peer, firstName, username, avatarKey string
+		if rows.Scan(&peer, &firstName, &username, &avatarKey) != nil || len(peer) < 2 || peer[0] != 'u' {
 			continue
 		}
 		uid := number(peer[1:])
-		if uid <= 0 || uid == a.self || seen[uid] {
+		if uid <= 0 || uid == a.self || localBot(uid) || uid == importedSavedID || seen[uid] {
 			continue
 		}
 		seen[uid] = true
-		u := a.user(uid)
+		if firstName == "" {
+			firstName = fmt.Sprint("User ", uid)
+		}
+		u := &tg.User{
+			ID:         uid,
+			Contact:    true,
+			AccessHash: uid,
+			FirstName:  firstName,
+			Username:   username,
+		}
+		if avatarKey != "" {
+			if pic := number(strings.TrimPrefix(strings.TrimPrefix(avatarKey, "userpic"), "a")); pic != 0 {
+				u.Photo = &tg.UserProfilePhoto{PhotoID: pic, DCID: archiveDC}
+			}
+		}
+		cp := *u
+		a.cache.users[uid] = &cp
 		out.Contacts = append(out.Contacts, tg.Contact{UserID: uid, Mutual: false})
 		out.Users = append(out.Users, u)
 	}
+	a.cache.mu.Unlock()
 	out.SavedCount = len(out.Contacts)
 	return out
 }
@@ -286,7 +319,25 @@ func (u legacyUserFull) Encode(b *bin.Buffer) error {
 	return nil
 }
 
+func (w *wsArchiveRPC) sweepIdleSessions() {
+	cutoff := time.Now().Add(-24 * time.Hour)
+	w.sessions.Range(func(k, v any) bool {
+		s := v.(*wsSession)
+		s.mu.Lock()
+		idle := !s.lastSeen.IsZero() && s.lastSeen.Before(cutoff)
+		s.mu.Unlock()
+		if idle || !s.access.valid() {
+			if _, ok := w.sessions.LoadAndDelete(k); ok {
+				w.layers.Delete(k)
+				s.close()
+			}
+		}
+		return true
+	})
+}
+
 func (w *wsArchiveRPC) login(token []byte, keyID [8]byte) (bin.Encoder, error) {
+	w.sweepIdleSessions()
 	if existing, ok := w.session(keyID); ok {
 		return &tg.AuthLoginTokenSuccess{Authorization: &tg.AuthAuthorization{User: existing.rpc.user(existing.rpc.self)}}, nil
 	}
@@ -320,7 +371,7 @@ func (w *wsArchiveRPC) login(token []byte, keyID [8]byte) (bin.Encoder, error) {
 		// Web K reserves folder 1 for archived dialogs. A missing owner must not alias it.
 		rpc.self = 999999999999
 	}
-	sess := &wsSession{access: access, archive: source, rpc: rpc}
+	sess := &wsSession{access: access, archive: source, rpc: rpc, lastSeen: time.Now()}
 	if prev, loaded := w.sessions.LoadOrStore(keyID, sess); loaded {
 		_ = source.Close()
 		sess = prev.(*wsSession)
@@ -395,6 +446,7 @@ func (w *wsArchiveRPC) OnMessage(s *tgtest.Server, r *tgtest.Request) (err error
 		return tgerr.New(401, "AUTH_KEY_UNREGISTERED")
 	}
 	sess.mu.Lock()
+	sess.lastSeen = time.Now()
 	sess.tgSess = r.Session
 	sess.hasSess = true
 	if id == tg.UpdatesGetStateRequestTypeID || id == tg.MessagesGetDialogsRequestTypeID {

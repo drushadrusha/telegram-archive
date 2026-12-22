@@ -75,7 +75,7 @@ func startProfile(id string) {
 	check(os.MkdirAll(media, 0700))
 	dir, e := os.MkdirTemp("", "local-archive-")
 	check(e)
-	for name, src := range map[string]string{"data": data, "media": media, "examples": filepath.Join(root, "examples"), "whisper": filepath.Join(root, "whisper")} {
+	for name, src := range map[string]string{"data": data, "media": media, "examples": filepath.Join(root, "examples")} {
 		check(os.Symlink(src, filepath.Join(dir, name)))
 	}
 	socket := filepath.Join(dir, "api.sock")

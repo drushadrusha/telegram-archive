@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -71,11 +70,13 @@ func speech(key string, enqueue bool) M {
 	if len(hash) != 64 {
 		return M{"state": "missing"}
 	}
-	if enqueue && whisperEnabled() {
+	if enqueue {
 		run(`insert into transcripts(hash,state) values(?,'queued') on conflict(hash) do update set state='queued' where state='failed'`, hash)
-		select {
-		case speechWake <- struct{}{}:
-		default:
+		if whisperEnabled() {
+			select {
+			case speechWake <- struct{}{}:
+			default:
+			}
 		}
 	}
 	if res := rows("select state,text from transcripts where hash=?", hash); len(res) > 0 {
@@ -156,23 +157,24 @@ func transcribeViaHTTP(ctx context.Context, wavPath string) string {
 	}
 	defer wavFile.Close()
 
-	var body bytes.Buffer
-	writer := multipart.NewWriter(&body)
-	part, err := writer.CreateFormFile("file", filepath.Base(wavPath))
-	if err != nil {
-		return ""
-	}
-	if _, err := io.Copy(part, wavFile); err != nil {
-		return ""
-	}
-	_ = writer.WriteField("response_format", "json")
-	_ = writer.WriteField("language", "auto")
-	if err := writer.Close(); err != nil {
-		return ""
-	}
+	pr, pw := io.Pipe()
+	writer := multipart.NewWriter(pw)
+	go func() {
+		part, err := writer.CreateFormFile("file", filepath.Base(wavPath))
+		if err == nil {
+			_, err = io.Copy(part, wavFile)
+		}
+		if err == nil {
+			_ = writer.WriteField("response_format", "json")
+			_ = writer.WriteField("language", "auto")
+			err = writer.Close()
+		}
+		_ = pw.CloseWithError(err)
+	}()
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, &body)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, pr)
 	if err != nil {
+		_ = pr.Close()
 		return ""
 	}
 	req.Header.Set("Content-Type", writer.FormDataContentType())

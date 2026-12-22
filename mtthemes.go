@@ -90,6 +90,32 @@ func downloadThemeDoc(ctx context.Context, client *telegram.Client, doc *tg.Docu
 	return true
 }
 
+func preloadThemeDocs(ctx context.Context, client *telegram.Client, docs []*tg.Document) {
+	if client == nil || len(docs) == 0 {
+		return
+	}
+	seen := map[int64]bool{}
+	var unique []*tg.Document
+	for _, d := range docs {
+		if d != nil && d.ID != 0 && !seen[d.ID] {
+			seen[d.ID] = true
+			unique = append(unique, d)
+		}
+	}
+	sem := make(chan struct{}, 4)
+	var wg sync.WaitGroup
+	for _, d := range unique {
+		wg.Add(1)
+		sem <- struct{}{}
+		go func(doc *tg.Document) {
+			defer wg.Done()
+			defer func() { <-sem }()
+			downloadThemeDoc(ctx, client, doc)
+		}(d)
+	}
+	wg.Wait()
+}
+
 func rewriteWallPaperForLocal(ctx context.Context, client *telegram.Client, wp tg.WallPaperClass) tg.WallPaperClass {
 	w, ok := wp.(*tg.WallPaper)
 	if !ok {
@@ -157,6 +183,20 @@ func loadRealThemes(ctx context.Context) (*tg.AccountThemes, bool) {
 	if !ok || len(at.Themes) == 0 {
 		return nil, false
 	}
+	var docs []*tg.Document
+	for i := range at.Themes {
+		if d, ok := at.Themes[i].Document.(*tg.Document); ok {
+			docs = append(docs, d)
+		}
+		for j := range at.Themes[i].Settings {
+			if w, ok := at.Themes[i].Settings[j].Wallpaper.(*tg.WallPaper); ok {
+				if d, ok := w.Document.(*tg.Document); ok {
+					docs = append(docs, d)
+				}
+			}
+		}
+	}
+	preloadThemeDocs(fctx, client, docs)
 	for i := range at.Themes {
 		t := &at.Themes[i]
 		t.AccessHash = t.ID
@@ -219,6 +259,15 @@ func loadRealWallPapers(ctx context.Context) (*tg.AccountWallPapers, bool) {
 	if !ok || len(aw.Wallpapers) == 0 {
 		return nil, false
 	}
+	var docs []*tg.Document
+	for _, wp := range aw.Wallpapers {
+		if w, ok := wp.(*tg.WallPaper); ok {
+			if d, ok := w.Document.(*tg.Document); ok {
+				docs = append(docs, d)
+			}
+		}
+	}
+	preloadThemeDocs(fctx, client, docs)
 	out := make([]tg.WallPaperClass, 0, len(aw.Wallpapers))
 	for _, wp := range aw.Wallpapers {
 		out = append(out, rewriteWallPaperForLocal(fctx, client, wp))

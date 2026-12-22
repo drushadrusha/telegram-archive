@@ -171,8 +171,12 @@ func (a *archiveRPC) findPeers(query string, limit int) (*tg.ContactsFound, erro
 	if term == "" {
 		return out, nil
 	}
-	rows, err := a.archive.Query(`select c.id,coalesce(a.name,c.title),c.kind,'' from chats c left join aliases a on a.peer=c.id where c.archived=1
- union all select r.peer,coalesce(a.name,r.name),'Private',coalesce(r.username,'') from roster r join chats c on c.id=r.chat left join aliases a on a.peer=r.peer where c.archived=1 and r.peer like 'u%'`)
+	like := "%" + strings.ReplaceAll(strings.ReplaceAll(term, `\`, `\\`), `%`, `\%`) + "%"
+	rows, err := a.archive.Query(`select id, title, kind, username from (
+ select c.id as id, coalesce(a.name,c.title,'') as title, c.kind as kind, '' as username from chats c left join aliases a on a.peer=c.id where c.archived=1
+ union all
+ select r.peer as id, coalesce(a.name,r.name,'') as title, 'Private' as kind, coalesce(r.username,'') as username from roster r join chats c on c.id=r.chat left join aliases a on a.peer=r.peer where c.archived=1 and r.peer like 'u%'
+) where lower(title || ' ' || username) like ? escape '\' limit ?`, like, min(200, max(10, limit*4)))
 	if err != nil {
 		return nil, err
 	}

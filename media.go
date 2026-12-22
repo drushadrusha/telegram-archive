@@ -47,23 +47,39 @@ type guarded struct {
 	id      int64
 	digest  hash.Hash
 	n       int64
+	pending int64
 	journal string
 }
 
+func (g *guarded) flushProgress() error {
+	if g.pending == 0 {
+		return nil
+	}
+	delta := g.pending
+	g.pending = 0
+	_, err := db.Exec("update jobs set progress=progress+? where id=?", delta, g.id)
+	return err
+}
+
 func (g *guarded) Write(p []byte) (int, error) {
-	if free("media") < reserve+int64(len(p)) {
+	if g.pending == 0 && free("media") < reserve+checkpoint+int64(len(p)) {
 		return 0, low
 	}
 	n, e := g.File.Write(p)
 	if e == nil {
+		prevBlock := g.n / checkpoint
 		g.digest.Write(p[:n])
 		g.n += int64(n)
-		if g.n%checkpoint == 0 {
+		g.pending += int64(n)
+		if g.n/checkpoint > prevBlock {
+			if free("media") < reserve+checkpoint {
+				return n, low
+			}
 			if err := os.WriteFile(g.journal, g.digest.Sum(nil), 0600); err != nil {
 				return n, err
 			}
+			e = g.flushProgress()
 		}
-		_, e = db.Exec("update jobs set progress=progress+? where id=?", n, g.id)
 	}
 	return n, e
 }
@@ -114,7 +130,11 @@ func fetchVia(ctx context.Context, c *telegram.Client, src tg.Invoker, id int64,
 	if _, e = f.Seek(offset, 0); e != nil {
 		return e
 	}
-	_, e = c.DownloadVia(src, loc).WithThreads(1).WithOffset(offset).WithSize(size).Stream(ctx, &guarded{f, id, digest, offset, journal})
+	g := &guarded{File: f, id: id, digest: digest, n: offset, journal: journal}
+	_, e = c.DownloadVia(src, loc).WithThreads(1).WithOffset(offset).WithSize(size).Stream(ctx, g)
+	if flushErr := g.flushProgress(); e == nil {
+		e = flushErr
+	}
 	if e != nil {
 		return e
 	}

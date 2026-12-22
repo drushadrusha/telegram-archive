@@ -105,7 +105,11 @@ func (g *gateway) redeem(token []byte) (grant, bool) {
 	if !ok || !p.valid() {
 		return grant{}, false
 	}
-	p.expires = time.Now().Add(time.Hour)
+	if p.cookie == "local-no-auth" {
+		p.expires = time.Now().Add(10 * 365 * 24 * time.Hour)
+	} else {
+		p.expires = time.Now().Add(time.Hour)
+	}
 	return p, true
 }
 func (g *gateway) stop() {
@@ -197,6 +201,8 @@ type archiveCache struct {
 	users   map[int64]*tg.User
 	avatars map[string]avatarEntry
 	files   map[string]string
+	members map[string]int
+	sizes   map[string]int64
 }
 
 type avatarEntry struct {
@@ -210,6 +216,8 @@ func (c *archiveCache) resetIfExpired() {
 		c.users = make(map[int64]*tg.User)
 		c.avatars = make(map[string]avatarEntry)
 		c.files = make(map[string]string)
+		c.members = make(map[string]int)
+		c.sizes = make(map[string]int64)
 		c.expires = now.Add(30 * time.Second)
 	}
 }

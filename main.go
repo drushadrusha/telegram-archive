@@ -476,6 +476,7 @@ func initDB() {
 	run(`CREATE INDEX IF NOT EXISTS roster_peer ON roster(peer);`)
 	run(`CREATE INDEX IF NOT EXISTS chats_archived_id ON chats(archived,id);`)
 	run(`CREATE INDEX IF NOT EXISTS files_kind_hash ON files(kind,hash);`)
+	run(`CREATE INDEX IF NOT EXISTS messages_chat_id_desc ON messages(chat,id DESC,date);`)
 	seedAuthors()
 
 }
