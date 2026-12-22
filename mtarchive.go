@@ -425,6 +425,17 @@ func (a *archiveRPC) file(q tg.UploadGetFileRequest) (bin.Encoder, error) {
 		}
 	}
 	if len(hash) != 64 {
+		if loc, ok := q.Location.(*tg.InputDocumentFileLocation); ok && loc.ThumbSize == "" {
+			if f, err := os.Open(themeFilePath(loc.ID)); err == nil {
+				defer f.Close()
+				data := make([]byte, q.Limit)
+				n, err := f.ReadAt(data, q.Offset)
+				if err != nil && err != io.EOF {
+					return nil, err
+				}
+				return &tg.UploadFile{Type: &tg.StorageFileUnknown{}, Bytes: data[:n]}, nil
+			}
+		}
 		return nil, tgerr.New(400, "FILE_ID_INVALID")
 	}
 	if _, err := hex.DecodeString(hash); err != nil {

@@ -927,40 +927,40 @@ func (w *wsArchiveRPC) OnMessage(s *tgtest.Server, r *tgtest.Request) (err error
 	case tg.StoriesGetPeerStoriesRequestTypeID:
 		var q tg.StoriesGetPeerStoriesRequest
 		_ = q.Decode(r.Buf)
-		key := a.peerKey(q.Peer)
-		peer := wirePeer(key)
+		peer := wirePeer(a.peerKey(q.Peer))
 		if peer == nil {
 			peer = &tg.PeerUser{}
 		}
-		res := &tg.StoriesPeerStories{Stories: tg.PeerStories{Peer: peer}}
-		if key == fmt.Sprint("u", a.self) {
-			if items := a.archivedStories(); len(items) > 0 {
-				res.Stories.Stories = items
-				res.Users = []tg.UserClass{a.user(a.self)}
-			}
-		}
-		result = res
+		// Never mark archived stories as active on the account avatar ring.
+		result = &tg.StoriesPeerStories{Stories: tg.PeerStories{Peer: peer}}
 	case tg.HelpGetTimezonesListRequestTypeID:
 		result = &tg.HelpTimezonesList{}
 	case tg.MessagesGetSavedHistoryRequestTypeID:
 		result = &tg.MessagesMessages{}
 	case tg.StoriesGetPinnedStoriesRequestTypeID, tg.StoriesGetStoriesArchiveRequestTypeID:
-		items := a.archivedStories()
 		res := &tg.StoriesStories{}
 		var qPeer tg.InputPeerClass
+		var offsetID, limit int
 		if id == tg.StoriesGetPinnedStoriesRequestTypeID {
 			var q tg.StoriesGetPinnedStoriesRequest
 			_ = q.Decode(r.Buf)
 			qPeer = q.Peer
+			offsetID = q.OffsetID
+			limit = q.Limit
 		} else {
 			var q tg.StoriesGetStoriesArchiveRequest
 			_ = q.Decode(r.Buf)
 			qPeer = q.Peer
+			offsetID = q.OffsetID
+			limit = q.Limit
 		}
-		if (qPeer == nil || a.peerKey(qPeer) == fmt.Sprint("u", a.self)) && len(items) > 0 {
-			res.Count = len(items)
+		if qPeer == nil || a.peerKey(qPeer) == fmt.Sprint("u", a.self) {
+			items, total := a.archivedStories(offsetID, limit)
+			res.Count = total
 			res.Stories = items
-			res.Users = []tg.UserClass{a.user(a.self)}
+			if len(items) > 0 {
+				res.Users = []tg.UserClass{a.user(a.self)}
+			}
 		}
 		result = res
 	case tg.StoriesGetStoriesByIDRequestTypeID:
@@ -970,8 +970,9 @@ func (w *wsArchiveRPC) OnMessage(s *tgtest.Server, r *tgtest.Request) (err error
 		for _, sid := range q.ID {
 			want[sid] = true
 		}
+		all, _ := a.archivedStories(0, 1000)
 		res := &tg.StoriesStories{}
-		for _, item := range a.archivedStories() {
+		for _, item := range all {
 			if want[item.GetID()] {
 				res.Stories = append(res.Stories, item)
 			}
@@ -1142,7 +1143,13 @@ func (w *wsArchiveRPC) OnMessage(s *tgtest.Server, r *tgtest.Request) (err error
 	case tg.AccountGetThemesRequestTypeID:
 		var q tg.AccountGetThemesRequest
 		_ = q.Decode(r.Buf)
-		if q.Hash == 2 {
+		if realThemes, ok := loadRealThemes(r.RequestCtx); ok {
+			if q.Hash == realThemes.Hash {
+				result = &tg.AccountThemesNotModified{}
+			} else {
+				result = realThemes
+			}
+		} else if q.Hash == 2 {
 			result = &tg.AccountThemesNotModified{}
 		} else {
 			result = &tg.AccountThemes{Hash: 2, Themes: defaultArchiveThemes()}
@@ -1265,22 +1272,26 @@ func (w *wsArchiveRPC) OnMessage(s *tgtest.Server, r *tgtest.Request) (err error
 			result = &tg.LangPackLanguage{Official: true, LangCode: q.LangCode, Name: q.LangCode, NativeName: q.LangCode, PluralCode: q.LangCode}
 		}
 	case tg.AccountGetWallPapersRequestTypeID:
-		result = &tg.AccountWallPapers{Hash: 1, Wallpapers: defaultArchiveWallPapers()}
+		var q tg.AccountGetWallPapersRequest
+		_ = q.Decode(r.Buf)
+		if realWPs, ok := loadRealWallPapers(r.RequestCtx); ok {
+			if q.Hash == realWPs.Hash {
+				result = &tg.AccountWallPapersNotModified{}
+			} else {
+				result = realWPs
+			}
+		} else if q.Hash == 1 {
+			result = &tg.AccountWallPapersNotModified{}
+		} else {
+			result = &tg.AccountWallPapers{Hash: 1, Wallpapers: defaultArchiveWallPapers()}
+		}
 	case tg.AccountGetWebAuthorizationsRequestTypeID:
 		result = &tg.AccountWebAuthorizations{}
 	case tg.AccountGetConnectedBotsRequestTypeID:
 		result = &tg.AccountConnectedBots{}
 	case tg.StoriesGetAllStoriesRequestTypeID:
-		res := &tg.StoriesAllStories{}
-		if items := a.archivedStories(); len(items) > 0 {
-			res.Count = 1
-			res.PeerStories = []tg.PeerStories{{
-				Peer:    &tg.PeerUser{UserID: a.self},
-				Stories: items,
-			}}
-			res.Users = []tg.UserClass{a.user(a.self)}
-		}
-		result = res
+		// Archived stories belong in Profile / Archive only, not in the active stories bar.
+		result = &tg.StoriesAllStories{}
 	case tg.PaymentsGetStarsStatusRequestTypeID:
 		result = &tg.PaymentsStarsStatus{Balance: &tg.StarsAmount{}}
 	case tg.HelpGetPeerColorsRequestTypeID, tg.HelpGetPeerProfileColorsRequestTypeID:
@@ -2243,16 +2254,20 @@ func (a *archiveRPC) reorderDialogFilters(order []int) error {
 	return tx.Commit()
 }
 
-func (a *archiveRPC) archivedStories() []tg.StoryItemClass {
+func (a *archiveRPC) archivedStories(offsetID, limit int) ([]tg.StoryItemClass, int) {
+	var total int
+	_ = a.archive.QueryRow(`select count(*) from stories s join files f on f.key=s.key where f.hash is not null and length(f.hash)=64`).Scan(&total)
+	if limit <= 0 || limit > 100 {
+		limit = 100
+	}
 	rows, err := a.archive.Query(`select s.id, s.date, s.caption, s.key, s.kind, s.raw, f.size
  from stories s join files f on f.key=s.key
- where f.hash is not null and length(f.hash)=64
- order by s.id desc`)
+ where f.hash is not null and length(f.hash)=64 and (?1=0 or s.id<?1)
+ order by s.id desc limit ?2`, offsetID, limit)
 	if err != nil {
-		return nil
+		return nil, total
 	}
 	defer rows.Close()
-	expire := int(time.Now().Unix()) + 86400*365*10
 	var out []tg.StoryItemClass
 	for rows.Next() {
 		var id, date int
@@ -2319,14 +2334,13 @@ func (a *archiveRPC) archivedStories() []tg.StoryItemClass {
 		out = append(out, &tg.StoryItem{
 			ID:         id,
 			Date:       date,
-			ExpireDate: expire,
+			ExpireDate: date + 86400,
 			Caption:    caption,
 			Media:      media,
 			Pinned:     true,
-			Public:     true,
 		})
 	}
-	return out
+	return out, total
 }
 
 func (a *archiveRPC) userPhotos(uid int64) *tg.PhotosPhotos {
