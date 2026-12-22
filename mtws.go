@@ -64,6 +64,78 @@ type wsArchiveRPC struct {
 	layers   sync.Map // map[[8]byte]int
 }
 
+func defaultArchiveWallPapers() []tg.WallPaperClass {
+	wp := func(id int64, dark bool, bg1, bg2, bg3, bg4, rot int) *tg.WallPaperNoFile {
+		return &tg.WallPaperNoFile{
+			ID:      id,
+			Default: id == 1,
+			Dark:    dark,
+			Settings: tg.WallPaperSettings{
+				BackgroundColor:       bg1,
+				SecondBackgroundColor: bg2,
+				ThirdBackgroundColor:  bg3,
+				FourthBackgroundColor: bg4,
+				Rotation:              rot,
+			},
+		}
+	}
+	return []tg.WallPaperClass{
+		wp(1, false, 0xdbddbb, 0x6ba587, 0xd5d88d, 0x88b884, 0),
+		wp(2, false, 0xdcebf7, 0x9ec5e5, 0xc3ddf0, 0x8ab8dc, 45),
+		wp(3, false, 0xf8dce6, 0xe8b4c8, 0xf2cad8, 0xdca0b8, 90),
+		wp(4, false, 0xfde2c8, 0xf6b88e, 0xfad1a8, 0xeca07a, 135),
+		wp(5, false, 0xe6e1f9, 0xbcb0ec, 0xd2c8f4, 0x9f92e0, 180),
+		wp(6, false, 0xd2f4ea, 0x89d8c2, 0xb4e8d8, 0x66c2a8, 225),
+		wp(7, true, 0x182533, 0x243447, 0x1e2c3a, 0x141d26, 0),
+		wp(8, true, 0x0f0f0f, 0x1c1c28, 0x151520, 0x0b0b12, 45),
+		wp(9, true, 0x17212b, 0x1f3042, 0x1b2836, 0x131c24, 90),
+		wp(10, true, 0x23141c, 0x381e2c, 0x2d1824, 0x1a0e14, 135),
+		wp(11, true, 0x102520, 0x1c3d35, 0x15312a, 0x0c1b17, 180),
+		wp(12, true, 0x1c192b, 0x2c2647, 0x241f3a, 0x141220, 225),
+	}
+}
+
+var (
+	langPackCacheMu sync.Mutex
+	langPackCache   = map[string][]byte{}
+)
+
+func liveLangPackClient() *tg.Client {
+	live.Lock()
+	defer live.Unlock()
+	if live.state == "ready" && live.client != nil {
+		return live.client.API()
+	}
+	return nil
+}
+
+func loadLangCacheFile(name string) ([]byte, bool) {
+	langPackCacheMu.Lock()
+	if b, ok := langPackCache[name]; ok {
+		langPackCacheMu.Unlock()
+		return b, true
+	}
+	langPackCacheMu.Unlock()
+	b, err := os.ReadFile(filepath.Join("data", "langpack", name+".bin"))
+	if err != nil || len(b) == 0 {
+		return nil, false
+	}
+	langPackCacheMu.Lock()
+	langPackCache[name] = b
+	langPackCacheMu.Unlock()
+	return b, true
+}
+
+func saveLangCacheFile(name string, data []byte) {
+	langPackCacheMu.Lock()
+	langPackCache[name] = data
+	langPackCacheMu.Unlock()
+	dir := filepath.Join("data", "langpack")
+	if os.MkdirAll(dir, 0700) == nil {
+		_ = os.WriteFile(filepath.Join(dir, name+".bin"), data, 0600)
+	}
+}
+
 func defaultArchiveThemes() []tg.Theme {
 	grad := func(bg1, bg2, bg3, bg4 int) *tg.WallPaperNoFile {
 		return &tg.WallPaperNoFile{
@@ -718,6 +790,26 @@ func (w *wsArchiveRPC) OnMessage(s *tgtest.Server, r *tgtest.Request) (err error
 	case tg.LangpackGetLangPackRequestTypeID:
 		var q tg.LangpackGetLangPackRequest
 		_ = q.Decode(r.Buf)
+		cacheKey := fmt.Sprintf("pack-%s-%s", q.LangPack, q.LangCode)
+		if raw, ok := loadLangCacheFile(cacheKey); ok {
+			var diff tg.LangPackDifference
+			if diff.Decode(&bin.Buffer{Buf: raw}) == nil {
+				result = &diff
+				break
+			}
+		}
+		if api := liveLangPackClient(); api != nil {
+			ctx, cancel := context.WithTimeout(r.RequestCtx, 15*time.Second)
+			defer cancel()
+			if diff, err := api.LangpackGetLangPack(ctx, &q); err == nil {
+				var buf bin.Buffer
+				if diff.Encode(&buf) == nil {
+					saveLangCacheFile(cacheKey, append([]byte(nil), buf.Buf...))
+				}
+				result = diff
+				break
+			}
+		}
 		result = &tg.LangPackDifference{LangCode: q.LangCode, FromVersion: 0, Version: 0}
 	case tg.HelpGetCountriesListRequestTypeID:
 		result = &tg.HelpCountriesList{}
@@ -946,38 +1038,100 @@ func (w *wsArchiveRPC) OnMessage(s *tgtest.Server, r *tgtest.Request) (err error
 	case tg.LangpackGetDifferenceRequestTypeID:
 		var q tg.LangpackGetDifferenceRequest
 		_ = q.Decode(r.Buf)
+		if api := liveLangPackClient(); api != nil {
+			ctx, cancel := context.WithTimeout(r.RequestCtx, 15*time.Second)
+			defer cancel()
+			if diff, err := api.LangpackGetDifference(ctx, &q); err == nil {
+				result = diff
+				break
+			}
+		}
 		result = &tg.LangPackDifference{LangCode: q.LangCode, FromVersion: q.FromVersion, Version: q.FromVersion}
 	case tg.LangpackGetLanguagesRequestTypeID:
+		var q tg.LangpackGetLanguagesRequest
+		_ = q.Decode(r.Buf)
+		if q.LangPack == "" {
+			q.LangPack = "web"
+		}
+		cacheKey := fmt.Sprintf("langs-%s", q.LangPack)
+		if raw, ok := loadLangCacheFile(cacheKey); ok {
+			var list tg.LangPackLanguageVector
+			if list.Decode(&bin.Buffer{Buf: raw}) == nil && len(list.Elems) > 0 {
+				var out []bin.Encoder
+				for i := range list.Elems {
+					l := list.Elems[i]
+					out = append(out, &l)
+				}
+				return s.SendVector(r, out...)
+			}
+		}
+		if api := liveLangPackClient(); api != nil {
+			ctx, cancel := context.WithTimeout(r.RequestCtx, 15*time.Second)
+			defer cancel()
+			if langs, err := api.LangpackGetLanguages(ctx, q.LangPack); err == nil && len(langs) > 0 {
+				vec := tg.LangPackLanguageVector{Elems: langs}
+				var buf bin.Buffer
+				if vec.Encode(&buf) == nil {
+					saveLangCacheFile(cacheKey, append([]byte(nil), buf.Buf...))
+				}
+				var out []bin.Encoder
+				for i := range langs {
+					l := langs[i]
+					out = append(out, &l)
+				}
+				return s.SendVector(r, out...)
+			}
+		}
 		return s.SendVector(r,
 			&tg.LangPackLanguage{
-				Official:    true,
-				LangCode:    "en",
-				Name:        "English",
-				NativeName:  "English",
-				PluralCode:  "en",
-				StringsCount: 1,
+				Official:        true,
+				LangCode:        "en",
+				Name:            "English",
+				NativeName:      "English",
+				PluralCode:      "en",
+				StringsCount:    1,
 				TranslatedCount: 1,
 			},
 			&tg.LangPackLanguage{
-				Official:    true,
-				LangCode:    "ru",
-				Name:        "Russian",
-				NativeName:  "Русский",
-				PluralCode:  "ru",
-				StringsCount: 1,
+				Official:        true,
+				LangCode:        "ru",
+				Name:            "Russian",
+				NativeName:      "Русский",
+				PluralCode:      "ru",
+				StringsCount:    1,
 				TranslatedCount: 1,
 			},
 		)
 	case tg.LangpackGetLanguageRequestTypeID:
 		var q tg.LangpackGetLanguageRequest
 		_ = q.Decode(r.Buf)
+		cacheKey := fmt.Sprintf("lang-%s-%s", q.LangPack, q.LangCode)
+		if raw, ok := loadLangCacheFile(cacheKey); ok {
+			var l tg.LangPackLanguage
+			if l.Decode(&bin.Buffer{Buf: raw}) == nil {
+				result = &l
+				break
+			}
+		}
+		if api := liveLangPackClient(); api != nil {
+			ctx, cancel := context.WithTimeout(r.RequestCtx, 15*time.Second)
+			defer cancel()
+			if l, err := api.LangpackGetLanguage(ctx, &q); err == nil {
+				var buf bin.Buffer
+				if l.Encode(&buf) == nil {
+					saveLangCacheFile(cacheKey, append([]byte(nil), buf.Buf...))
+				}
+				result = l
+				break
+			}
+		}
 		if q.LangCode == "ru" {
 			result = &tg.LangPackLanguage{Official: true, LangCode: "ru", Name: "Russian", NativeName: "Русский", PluralCode: "ru"}
 		} else {
 			result = &tg.LangPackLanguage{Official: true, LangCode: q.LangCode, Name: q.LangCode, NativeName: q.LangCode, PluralCode: q.LangCode}
 		}
 	case tg.AccountGetWallPapersRequestTypeID:
-		result = &tg.AccountWallPapers{Hash: 1}
+		result = &tg.AccountWallPapers{Hash: 1, Wallpapers: defaultArchiveWallPapers()}
 	case tg.AccountGetWebAuthorizationsRequestTypeID:
 		result = &tg.AccountWebAuthorizations{}
 	case tg.AccountGetConnectedBotsRequestTypeID:
