@@ -121,14 +121,8 @@ export type Status = {
 };
 const selected = sessionStorage.getItem("profile") || "";
 export const profile = /^[a-f0-9]{24}$/.test(selected) ? selected : "main";
-export const reader = /^#reader=([0-9a-f]{64})(?:&local)?$/.exec(
-  location.hash,
-)?.[1];
-export const base = reader
-  ? "/api/reader/" + reader + "/"
-  : profile === "main"
-    ? "/api/"
-    : "/api/profile/" + profile + "/";
+export const base =
+  profile === "main" ? "/api/" : "/api/profile/" + profile + "/";
 export function warn(e: unknown) {
   window.dispatchEvent(
     new CustomEvent("notice", {

@@ -11,3 +11,4 @@ localarchive
 archive-invite*.json
 
 webk/upstream/
+.DS_Store

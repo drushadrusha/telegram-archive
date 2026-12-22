@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"crypto/rand"
 	"crypto/subtle"
 	"database/sql"
@@ -12,7 +11,6 @@ import (
 	_ "github.com/mattn/go-sqlite3"
 	"golang.org/x/crypto/argon2"
 	"log"
-	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -186,10 +184,6 @@ func handler(w http.ResponseWriter, r *http.Request) {
 		gatewayMT.serveWS(w, r)
 		return
 	}
-	if profileID == "main" && strings.HasPrefix(p, "/api/reader/") {
-		readerAPI(w, r)
-		return
-	}
 	if strings.HasPrefix(p, "/api/profile/") {
 		routeProfile(w, r)
 		return
@@ -238,7 +232,7 @@ func handler(w http.ResponseWriter, r *http.Request) {
 		switch p {
 		case "/api/stories":
 			archiveSelectedStory(r.Context(), int(b.ID))
-		case "/api/mtproto/ticket", "/api/mtproto/open", "/api/mtproto/stop":
+		case "/api/mtproto/ticket", "/api/mtproto/stop":
 			if profileID != "main" {
 				http.NotFound(w, r)
 				return
@@ -247,26 +241,7 @@ func handler(w http.ResponseWriter, r *http.Request) {
 				gatewayMT.stop()
 				break
 			}
-			ticket := mtTicket(r, b.Account)
-			if p == "/api/mtproto/ticket" {
-				out = ticket
-				break
-			}
-			gatewayMT.Lock()
-			if gatewayMT.listener == nil {
-				gatewayMT.Unlock()
-				panic("MTProto listener stopped")
-			}
-			addr := fmt.Sprintf("127.0.0.1:%d", gatewayMT.listener.Addr().(*net.TCPAddr).Port)
-			gatewayMT.Unlock()
-			cookie, _ := r.Cookie("archive")
-			ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
-			defer cancel()
-			client, err := connectReader(ctx, addr, ticket, cookie.Value)
-			if err != nil {
-				panic("Could not connect to the MTProto server.")
-			}
-			out = M{"reader": client.register()}
+			out = mtTicket(r, b.Account)
 		case "/api/archive/alias":
 			renamePerson(b)
 		case "/api/archive/delete":

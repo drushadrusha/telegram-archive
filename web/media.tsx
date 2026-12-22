@@ -1,5 +1,5 @@
 import { emojiText } from "./emoji";
-import { base, reader } from "./api";
+import { base } from "./api";
 import { createPortal } from "react-dom";
 import React, { useState, useEffect, useRef } from "react";
 import {
@@ -67,7 +67,7 @@ export function Rich({ m }: { m: Msg }) {
         let el: React.ReactNode = emojiText(text);
         for (const e of es.filter((e) => e.start <= start && e.end >= end)) {
           const t = e.type.toLowerCase();
-          if (e.emoji && !reader)
+          if (e.emoji)
             el = (
               <span className="emoji" title={text}>
                 <Sticker src={base + "media/" + e.emoji} mime={e.mime || ""} />
@@ -406,10 +406,9 @@ export function Media({ a }: { a: Asset }) {
           </span>
         </a>
       )}
-      {!reader &&
-        ["Voice", "Music", "Video messages", "Videos"].includes(a.Kind) && (
-          <Transcript key={a.Key} asset={a.Key} initial={a.Speech} />
-        )}
+      {["Voice", "Music", "Video messages", "Videos"].includes(a.Kind) && (
+        <Transcript key={a.Key} asset={a.Key} initial={a.Speech} />
+      )}
       <a aria-label="Download original" className="save" href={link}>
         <Download size={16} />
       </a>
