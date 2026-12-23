@@ -234,6 +234,62 @@ func (a *archiveRPC) dialogs(q tg.MessagesGetDialogsRequest) (bin.Encoder, error
 	res.Chats = entities.chats
 	return &res, nil
 }
+func (a *archiveRPC) peerDialogs(q tg.MessagesGetPeerDialogsRequest, state tg.UpdatesState) (*tg.MessagesPeerDialogs, error) {
+	res := &tg.MessagesPeerDialogs{State: state}
+	var entities wireEntities
+	seen := map[string]bool{}
+	for _, item := range q.Peers {
+		dp, ok := item.(*tg.InputDialogPeer)
+		if !ok {
+			continue
+		}
+		key := a.peerKey(dp.Peer)
+		if key == "" || seen[key] {
+			continue
+		}
+		seen[key] = true
+		if strings.HasPrefix(key, "u") {
+			var uid int64
+			if _, err := fmt.Sscan(key[1:], &uid); err == nil && localBot(uid) {
+				botUser := archiveBotUser(uid)
+				msg := archiveBotMessage(uid)
+				entities.users = append(entities.users, botUser)
+				res.Dialogs = append(res.Dialogs, &tg.Dialog{
+					Peer:   &tg.PeerUser{UserID: uid},
+					Pinned: true,
+					TopMessage: msg.GetID(),
+				})
+				res.Messages = append(res.Messages, msg)
+				continue
+			}
+		}
+		var title, kind string
+		if a.archive.QueryRow("select title,kind from chats where id=? and archived=1", key).Scan(&title, &kind) != nil {
+			continue
+		}
+		var top int
+		var body string
+		var raw []byte
+		_ = a.archive.QueryRow("select id,coalesce(body,''),raw from messages where chat=? order by id desc limit 1", key).Scan(&top, &body, &raw)
+		entities.add(a, key, title, kind)
+		res.Dialogs = append(res.Dialogs, &tg.Dialog{
+			Peer:            wirePeer(key),
+			TopMessage:      top,
+			ReadInboxMaxID:  top,
+			ReadOutboxMaxID: top,
+		})
+		if top != 0 {
+			var m Message
+			if json.Unmarshal([]byte(body), &m) == nil {
+				entities.add(a, m.Sender, m.Author, "")
+				res.Messages = append(res.Messages, a.wireMessage(key, m, raw))
+			}
+		}
+	}
+	res.Users = entities.users
+	res.Chats = entities.chats
+	return res, nil
+}
 func (a *archiveRPC) history(q tg.MessagesGetHistoryRequest) (bin.Encoder, error) {
 	key := a.peerKey(q.Peer)
 	var title, kind string

@@ -212,6 +212,13 @@ func TestArchiveWebSocketMTProto(t *testing.T) {
 			t.Fatalf("non-saved message was persisted: %s", n)
 		}
 		t.Log("MessagesSendMessage no-op ok")
+		pd, err := api.MessagesGetPeerDialogs(ctx, []tg.InputDialogPeerClass{
+			&tg.InputDialogPeer{Peer: &tg.InputPeerChat{ChatID: 11}},
+		})
+		if err != nil || len(pd.Dialogs) != 1 || len(pd.Messages) != 1 || len(pd.Chats) != 1 || pd.State.Pts < 1 {
+			t.Fatalf("messages.getPeerDialogs returned unexpected result: %#v err=%v", pd, err)
+		}
+		t.Log("MessagesGetPeerDialogs ok")
 		runCancel()
 		return nil
 	})

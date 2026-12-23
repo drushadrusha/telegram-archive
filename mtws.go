@@ -355,7 +355,10 @@ func (w *wsArchiveRPC) OnMessage(s *tgtest.Server, r *tgtest.Request) (err error
 		}
 		return s.SendVector(r, users...)
 	case tg.UpdatesGetStateRequestTypeID:
-		result = &tg.UpdatesState{Date: now, Pts: 1, Qts: 1, Seq: 1}
+		sess.mu.Lock()
+		pts, seq := max(1, sess.pts), max(1, sess.seq)
+		sess.mu.Unlock()
+		result = &tg.UpdatesState{Date: now, Pts: pts, Qts: 1, Seq: seq}
 	case tg.UpdatesGetDifferenceRequestTypeID:
 		result = &tg.UpdatesDifferenceEmpty{Date: now, Seq: 1}
 	case tg.AccountGetContentSettingsRequestTypeID:
@@ -399,8 +402,25 @@ func (w *wsArchiveRPC) OnMessage(s *tgtest.Server, r *tgtest.Request) (err error
 		result = &tg.PaymentsSavedStarGifts{}
 	case tg.StoriesGetAlbumsRequestTypeID:
 		result = &tg.StoriesAlbums{}
-	case tg.MessagesGetPinnedDialogsRequestTypeID, tg.MessagesGetPeerDialogsRequestTypeID:
+	case tg.MessagesGetPinnedDialogsRequestTypeID:
 		pd := &tg.MessagesPeerDialogs{State: tg.UpdatesState{Date: now, Pts: 1, Qts: 1, Seq: 1}}
+		if l := w.clientLayer(r.Session.AuthKey.ID); l > 0 && l < 237 {
+			return s.SendResult(r, legacyPeerDialogs{pd})
+		}
+		result = pd
+	case tg.MessagesGetPeerDialogsRequestTypeID:
+		var q tg.MessagesGetPeerDialogsRequest
+		if q.Decode(r.Buf) != nil {
+			return tgerr.New(400, "BAD_REQUEST")
+		}
+		sess.mu.Lock()
+		pts, seq := max(1, sess.pts), max(1, sess.seq)
+		sess.mu.Unlock()
+		pd, err := a.peerDialogs(q, tg.UpdatesState{Date: now, Pts: pts, Qts: 1, Seq: seq})
+		if err != nil {
+			e = err
+			break
+		}
 		if l := w.clientLayer(r.Session.AuthKey.ID); l > 0 && l < 237 {
 			return s.SendResult(r, legacyPeerDialogs{pd})
 		}
