@@ -76,7 +76,8 @@ func TestBasicAuthAndMiniAppSSO(t *testing.T) {
 		}
 	}
 
-	// 7. Mini App signed URL redirects (303) stripping mauth and mints revocable HttpOnly cookie.
+	// 7. Mini App signed URL serves 200 directly (no cross-site 303 redirect dropping cookie)
+	// and mints a revocable HttpOnly cookie.
 	rawURL := signedBotAppURL(settingsBotID)
 	parsed, err := url.Parse(rawURL)
 	if err != nil || parsed.Query().Get("mauth") == "" {
@@ -85,12 +86,8 @@ func TestBasicAuthAndMiniAppSSO(t *testing.T) {
 	mauthTok := parsed.Query().Get("mauth")
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/miniapp/?app=settings&mauth="+url.QueryEscape(mauthTok), nil))
-	if rec.Code != http.StatusSeeOther {
-		t.Fatalf("expected 303 redirect to strip mauth, got %d", rec.Code)
-	}
-	loc := rec.Header().Get("Location")
-	if loc != "/miniapp/?app=settings" || strings.Contains(loc, "mauth") {
-		t.Fatalf("expected clean redirect location without mauth, got %q", loc)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 for signed miniapp load, got %d", rec.Code)
 	}
 	cookies := rec.Result().Cookies()
 	if len(cookies) != 1 || cookies[0].Name != miniAppAuthCookie || !cookies[0].HttpOnly {
@@ -100,13 +97,20 @@ func TestBasicAuthAndMiniAppSSO(t *testing.T) {
 		t.Fatalf("session cookie must be an opaque session ID, not the URL token")
 	}
 
-	// 8. Subsequent API request with cookie succeeds without Basic Auth popup.
+	// 8. Subsequent API request with cookie OR X-Archive-MAuth header succeeds without Basic Auth popup.
 	req = httptest.NewRequest(http.MethodGet, "/api/settings/app", nil)
 	req.AddCookie(cookies[0])
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200 with miniapp auth cookie, got %d", rec.Code)
+	}
+	req = httptest.NewRequest(http.MethodGet, "/api/settings/app", nil)
+	req.Header.Set("X-Archive-MAuth", mauthTok)
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 with X-Archive-MAuth header, got %d", rec.Code)
 	}
 
 	// 9. Changing password immediately revokes old Mini App cookies, mauth tokens, verification cache, and MTProto grants.
@@ -130,10 +134,17 @@ func TestBasicAuthAndMiniAppSSO(t *testing.T) {
 	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("expected 401 for revoked miniapp cookie, got %d", rec.Code)
 	}
+	req = httptest.NewRequest(http.MethodGet, "/api/settings/app", nil)
+	req.Header.Set("X-Archive-MAuth", mauthTok)
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 for revoked mauth token header, got %d", rec.Code)
+	}
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/miniapp/?app=settings&mauth="+url.QueryEscape(mauthTok), nil))
-	if rec.Code != http.StatusUnauthorized {
-		t.Fatalf("expected 401 for revoked mauth token, got %d", rec.Code)
+	if len(rec.Result().Cookies()) != 0 {
+		t.Fatalf("expected no session cookie minted for revoked mauth token, got %#v", rec.Result().Cookies())
 	}
 	req = httptest.NewRequest(http.MethodGet, "/", nil)
 	req.SetBasicAuth("admin", "s3cret-pass")

@@ -310,6 +310,7 @@ func handler(w http.ResponseWriter, r *http.Request) {
 				saveBasicAuthSettings(b.BasicAuthEnabled, b.BasicAuthUser, b.BasicAuthPass)
 				if basicAuthEnabled() {
 					setMiniAppCookie(w, r, issueMiniAppSession())
+					out = M{"mauth": signMiniAppToken(time.Now())}
 				} else {
 					clearMiniAppCookie(w, r)
 				}

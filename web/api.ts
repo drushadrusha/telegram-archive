@@ -130,11 +130,33 @@ export function warn(e: unknown) {
     }),
   );
 }
+const MAUTH_KEY = "archive_mauth";
+const initialParams = new URLSearchParams(location.search);
+const urlMauth = initialParams.get("mauth");
+if (urlMauth) {
+  sessionStorage.setItem(MAUTH_KEY, urlMauth);
+  initialParams.delete("mauth");
+  const cleanSearch = initialParams.toString();
+  history.replaceState(
+    null,
+    "",
+    location.pathname + (cleanSearch ? "?" + cleanSearch : "") + location.hash,
+  );
+}
+export function setMiniAppAuthToken(tok: string) {
+  if (tok) sessionStorage.setItem(MAUTH_KEY, tok);
+  else sessionStorage.removeItem(MAUTH_KEY);
+}
+function miniAppAuthHeaders(): Record<string, string> {
+  const tok = sessionStorage.getItem(MAUTH_KEY);
+  return tok ? { "X-Archive-MAuth": tok } : {};
+}
 export async function api<T = unknown>(
   path: string,
   body?: unknown,
   signal?: AbortSignal,
 ): Promise<T> {
+  const authHeaders = miniAppAuthHeaders();
   const r = await fetch(
     (path.startsWith("auth/") ||
     path === "accounts" ||
@@ -143,10 +165,14 @@ export async function api<T = unknown>(
       ? "/api/"
       : base) + path,
     body === undefined
-      ? { signal }
+      ? { signal, headers: authHeaders }
       : {
           method: "POST",
-          headers: { "Content-Type": "application/json", "X-Archive": "1" },
+          headers: {
+            "Content-Type": "application/json",
+            "X-Archive": "1",
+            ...authHeaders,
+          },
           body: JSON.stringify(body),
         },
   );

@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { Settings as SettingsIcon, Check, Save, Sparkles, Mic, LockKeyhole } from "lucide-react";
-import { api } from "./api";
+import { api, setMiniAppAuthToken } from "./api";
 import { Wallpaper, readWallpaper } from "./wallpaper";
 
 type SpeechStats = {
@@ -78,7 +78,7 @@ export function SettingsApp() {
     setStatus("");
     setError("");
     try {
-      await api("settings/app", {
+      const saved = await api<{ mauth?: string } | boolean>("settings/app", {
         whisperUrl: whisperUrl.trim(),
         translator,
         autoTranscribe,
@@ -89,6 +89,11 @@ export function SettingsApp() {
         basicAuthUser: basicAuthUser.trim(),
         basicAuthPass: passDirty ? basicAuthPass : "__KEEP__",
       });
+      if (saved && typeof saved === "object" && saved.mauth) {
+        setMiniAppAuthToken(saved.mauth);
+      } else if (!basicAuthEnabled) {
+        setMiniAppAuthToken("");
+      }
       if (keyDirty) {
         setHasLlmApiKey(Boolean(llmApiKey.trim()));
         setKeyDirty(false);

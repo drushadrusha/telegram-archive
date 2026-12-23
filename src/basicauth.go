@@ -362,9 +362,10 @@ func signedBotAppURL(id int64) string {
 
 // requireBasicAuth protects the server with HTTP Basic Auth when enabled.
 // It is a no-op when disabled (the default). Mini App iframes receive a short-lived
-// signed mauth handoff token via messages.request*WebView, which is immediately
-// exchanged for a revocable HttpOnly session cookie via a 303 redirect that strips
-// mauth from the URL.
+// signed mauth token via messages.request*WebView; static assets under /miniapp/
+// are served without Basic Auth challenges (no user data), while /api/* accepts
+// Basic Auth, the archive_mauth cookie, or the X-Archive-MAuth header (for
+// cross-origin HTTP loopback iframes where browsers restrict SameSite cookies).
 func requireBasicAuth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !basicAuthEnabled() {
@@ -376,13 +377,13 @@ func requireBasicAuth(next http.Handler) http.Handler {
 				setCommonSecurityHeaders(w, r)
 				w.Header().Set("Cache-Control", "no-store")
 				setMiniAppCookie(w, r, issueMiniAppSession())
-				q := r.URL.Query()
-				q.Del("mauth")
-				target := r.URL.Path
-				if enc := q.Encode(); enc != "" {
-					target += "?" + enc
-				}
-				http.Redirect(w, r, target, http.StatusSeeOther)
+			}
+			next.ServeHTTP(w, r)
+			return
+		}
+		if tok := strings.TrimSpace(r.Header.Get("X-Archive-MAuth")); tok != "" {
+			if validMiniAppSession(tok) || validMiniAppToken(tok) {
+				next.ServeHTTP(w, r)
 				return
 			}
 		}
