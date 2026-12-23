@@ -2,6 +2,9 @@
 data/
 media/
 secrets/
+data-empty/
+media-empty/
+secrets-empty/
 web/node_modules/
 web/dist/
 web/test-results/

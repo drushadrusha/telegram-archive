@@ -8,6 +8,34 @@ import (
 	"github.com/gotd/td/tg"
 )
 
+// seedSystemFolder creates a default editable/deletable "System" folder
+// containing all 4 built-in bots on a fresh archive database.
+func seedSystemFolder() {
+	if get("system_folder_seeded") == "1" {
+		return
+	}
+	if val("select count(*) from dialog_filters") != "0" {
+		set("system_folder_seeded", "1")
+		return
+	}
+	f := &tg.DialogFilter{
+		ID:       2,
+		Title:    tg.TextWithEntities{Text: "System"},
+		Emoticon: "🤖",
+		IncludePeers: []tg.InputPeerClass{
+			&tg.InputPeerUser{UserID: archiveBotID, AccessHash: archiveBotID},
+			&tg.InputPeerUser{UserID: storyBotID, AccessHash: storyBotID},
+			&tg.InputPeerUser{UserID: settingsBotID, AccessHash: settingsBotID},
+			&tg.InputPeerUser{UserID: aiBotID, AccessHash: aiBotID},
+		},
+	}
+	var buf bin.Buffer
+	if err := f.Encode(&buf); err == nil {
+		run(`insert into dialog_filters(id, position, raw) values(?, 0, ?)`, f.ID, buf.Buf)
+	}
+	set("system_folder_seeded", "1")
+}
+
 func (a *archiveRPC) ensureDialogFiltersTable(wdb *sql.DB) error {
 	_, err := wdb.Exec(`CREATE TABLE IF NOT EXISTS dialog_filters(id INTEGER PRIMARY KEY, position INTEGER NOT NULL, raw BLOB NOT NULL)`)
 	return err

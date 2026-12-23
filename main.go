@@ -194,7 +194,7 @@ func handler(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if strings.HasPrefix(p, "/miniapp/") {
-			w.Header().Set("Content-Security-Policy", "default-src 'self'; media-src 'self' blob:; img-src 'self' data: blob: https://tile.openstreetmap.org; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'self' http://127.0.0.1:8080 http://localhost:8080")
+			w.Header().Set("Content-Security-Policy", "default-src 'self'; media-src 'self' blob:; img-src 'self' data: blob: https://tile.openstreetmap.org; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'self' http://127.0.0.1:* http://localhost:*")
 			http.StripPrefix("/miniapp", http.FileServer(http.Dir("web/dist"))).ServeHTTP(w, r)
 			return
 		}
@@ -475,6 +475,7 @@ func initDB() {
 	run(`CREATE INDEX IF NOT EXISTS chats_archived_id ON chats(archived,id);`)
 	run(`CREATE INDEX IF NOT EXISTS files_kind_hash ON files(kind,hash);`)
 	run(`CREATE INDEX IF NOT EXISTS messages_chat_id_desc ON messages(chat,id DESC,date);`)
+	seedSystemFolder()
 	seedAuthors()
 
 }
