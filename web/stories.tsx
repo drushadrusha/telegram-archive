@@ -186,7 +186,6 @@ export function StoryArchivePanel({
   const [busy, wait] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [message, status] = useState("");
-  const [tab, switchTab] = useState<"account" | "archive">("account");
   const sentinelRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const loadingRef = useRef(false);
@@ -268,11 +267,7 @@ export function StoryArchivePanel({
   }, []);
 
   useEffect(() => {
-    if (!connected) {
-      switchTab("archive");
-      return;
-    }
-    switchTab("account");
+    if (!connected) return;
     wait(true);
     load(0)
       .catch((e) => status(e.message))
@@ -286,7 +281,7 @@ export function StoryArchivePanel({
 
   // Auto-load next page when scrolling near the bottom
   useEffect(() => {
-    if (tab !== "account" || !connected || next <= 0) return;
+    if (!connected || next <= 0) return;
     const node = sentinelRef.current;
     const root = scrollRef.current;
     if (!node || !root) return;
@@ -300,7 +295,7 @@ export function StoryArchivePanel({
     );
     observer.observe(node);
     return () => observer.disconnect();
-  }, [tab, connected, next, busy, live.length]);
+  }, [connected, next, busy, live.length]);
 
   const selectableIds = useMemo(
     () => live.filter((s) => !isImported(s)).map((s) => s.id),
@@ -337,10 +332,21 @@ export function StoryArchivePanel({
     }
   }
 
-  const list = tab === "account" ? live : saved;
+  // Single unified list: live account stories when connected, plus any saved-only stories
+  const list = useMemo(() => {
+    if (!connected) return saved;
+    const byId = new Map<number, Story>();
+    for (const s of live) byId.set(s.id, s);
+    if (next === 0) {
+      for (const s of saved) {
+        if (!byId.has(s.id)) byId.set(s.id, s);
+      }
+    }
+    return Array.from(byId.values()).sort((a, b) => b.id - a.id);
+  }, [connected, live, saved, next]);
 
   useTelegramMainButton(
-    tab === "account" && selected.length > 0 && !preview,
+    connected && selected.length > 0 && !preview,
     `Archive selected (${selected.length})`,
     busy,
     () => {
@@ -350,27 +356,7 @@ export function StoryArchivePanel({
 
   return (
     <>
-      <div className="storyTabs" role="tablist">
-          <button
-            role="tab"
-            disabled={!connected}
-            aria-selected={tab === "account"}
-            aria-pressed={tab === "account"}
-            onClick={() => switchTab("account")}
-          >
-            My stories
-          </button>
-          <button
-            role="tab"
-            aria-selected={tab === "archive"}
-            aria-pressed={tab === "archive"}
-            onClick={() => switchTab("archive")}
-          >
-            Saved <span className="storyTabCount">{saved.length}</span>
-          </button>
-        </div>
-
-        {tab === "account" && connected && live.length > 0 && (
+        {connected && live.length > 0 && (
           <div className="storySelectBar">
             <span className="storySelectInfo">
               {selectableIds.length === 0 && next === 0
@@ -401,21 +387,19 @@ export function StoryArchivePanel({
         )}
 
         <div className="importerScroll storyScroll" ref={scrollRef}>
-          {(message || (busy && !list.length) || (!connected && tab === "account") || (!busy && !list.length)) && (
+          {(message || (busy && !list.length) || (!busy && !list.length)) && (
             <p className="storyStatus" role="status">
               {message ||
                 (busy
                   ? "Loading stories…"
-                  : !connected
-                    ? "Connect Telegram in Chat Archive to browse your account."
-                    : "No stories here yet.")}
+                  : "No stories here yet.")}
             </p>
           )}
 
           <div className="storyGrid">
             {list.map((s) => {
               const local = saved.find((x) => x.id === s.id);
-              const imported = tab === "account" && isImported(s);
+              const imported = isImported(s);
               const checked = selected.includes(s.id);
               const isVideo = s.kind !== "Photos";
               const localKey = s.key || local?.key || "";
@@ -466,15 +450,14 @@ export function StoryArchivePanel({
                     <span className="storyTileDate">{date}</span>
                   </button>
 
-                  {tab === "account" &&
-                    (imported ? (
+                  {imported ? (
                       <span
                         className="storyImportedBadge"
                         title="Already in archive"
                       >
                         <CheckIcon /> Saved
                       </span>
-                    ) : (
+                    ) : connected ? (
                       <label
                         className={`storyCheck${checked ? " is-checked" : ""}`}
                         onClick={(e) => e.stopPropagation()}
@@ -496,18 +479,18 @@ export function StoryArchivePanel({
                           {checked && <CheckIcon />}
                         </span>
                       </label>
-                    ))}
+                    ) : null}
                 </div>
               );
             })}
           </div>
 
-          {tab === "account" && connected && next > 0 && (
+          {connected && next > 0 && (
             <div className="storySentinel" ref={sentinelRef}>
               {loadingMore ? "Loading more stories…" : ""}
             </div>
           )}
-          {tab === "account" && connected && !list.length && !busy && (
+          {connected && !list.length && !busy && (
             <div className="storyLoadMoreWrap">
               <button
                 className="storyLoadMoreBtn"
@@ -526,7 +509,7 @@ export function StoryArchivePanel({
           )}
         </div>
 
-        {tab === "account" && selected.length > 0 && (
+        {connected && selected.length > 0 && (
           <div className="storyBottomBar">
             <button
               className="storyArchiveBtn"

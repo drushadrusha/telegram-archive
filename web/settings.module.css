@@ -27,8 +27,8 @@
   align-items: center;
   gap: 14px;
   width: 100%;
-  min-height: 52px;
-  padding: 10px 14px;
+  min-height: 3.375rem;
+  padding: 6px 16px;
   border: 0;
   border-radius: 0;
   background: transparent;
@@ -36,6 +36,7 @@
   text-align: left;
   font-weight: 500;
   font-size: 0.96rem;
+  transition: background-color 0.15s ease;
 }
 
 .menuRow:hover {
@@ -212,40 +213,43 @@
   opacity: 0.7;
 }
 
+/* Native Telegram Web K .checkbox-field-toggle metrics */
 .checkbox {
   appearance: none;
   -webkit-appearance: none;
   flex-shrink: 0;
-  width: 42px;
-  height: 24px;
+  width: 2.625rem;
+  height: 1.5rem;
   margin: 0;
   border-radius: 999px;
-  background: var(--edge);
-  border: 0;
+  background: transparent;
+  border: 2px solid var(--dim);
   position: relative;
   cursor: pointer;
-  transition: background-color 0.2s ease;
+  transition: border-color 0.1s ease, background-color 0.1s ease;
 }
 
 .checkbox::after {
   content: "";
   position: absolute;
-  top: 3px;
-  left: 3px;
-  width: 18px;
-  height: 18px;
+  top: 2px;
+  left: 2px;
+  width: 1rem;
+  height: 1rem;
   border-radius: 50%;
-  background: #fff;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
-  transition: transform 0.2s ease;
+  background: var(--dim);
+  transform: scale(0.75);
+  transition: background-color 0.1s ease, transform 0.1s ease;
 }
 
 .checkbox:checked {
   background: var(--btn-bg);
+  border-color: var(--btn-bg);
 }
 
 .checkbox:checked::after {
-  transform: translateX(18px);
+  background: var(--panel);
+  transform: translateX(18px) scale(1);
 }
 
 .checkbox:disabled {
