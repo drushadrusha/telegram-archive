@@ -129,7 +129,7 @@ var serverBootID = random()[:16]
 var archiveDataVersion atomic.Int64
 
 func currentBootID() string {
-	return serverBootID + "-" + strconv.FormatInt(archiveDataVersion.Load(), 10)
+	return serverBootID + "-" + strconv.FormatInt(archiveDataVersion.Load(), 10) + "-" + strconv.FormatUint(currentBasicAuthEpoch(), 10)
 }
 
 type customWSConn struct {
