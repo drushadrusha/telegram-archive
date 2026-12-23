@@ -787,6 +787,18 @@ func (a *archiveRPC) file(q tg.UploadGetFileRequest) (bin.Encoder, error) {
 		}
 		hash = h
 	case *tg.InputDocumentFileLocation:
+		if loc.ID == generalTopicEmojiID && loc.ThumbSize == "" {
+			img, mime := generalTopicIconBytes()
+			var ft tg.StorageFileTypeClass = &tg.StorageFilePng{}
+			if mime == "image/webp" {
+				ft = &tg.StorageFileWebp{}
+			}
+			end := min(len(img), int(q.Offset)+q.Limit)
+			if int(q.Offset) >= len(img) {
+				return &tg.UploadFile{Type: ft}, nil
+			}
+			return &tg.UploadFile{Type: ft, Bytes: img[q.Offset:end]}, nil
+		}
 		if loc.ThumbSize == "" {
 			key = fmt.Sprint("d", loc.ID)
 		}

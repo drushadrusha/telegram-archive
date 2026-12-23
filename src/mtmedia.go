@@ -1,11 +1,81 @@
 package main
 
 import (
+	"bytes"
 	"fmt"
-	"github.com/gotd/td/tg"
+	"image"
+	"image/color"
+	"image/png"
+	"os/exec"
 	"strings"
+	"sync"
 	"time"
+
+	"github.com/gotd/td/tg"
 )
+
+const generalTopicEmojiID int64 = 5390854796011906616
+
+var (
+	generalTopicIconOnce sync.Once
+	generalTopicIconData []byte
+	generalTopicIconMime = "image/png"
+)
+
+// generalTopicIconBytes renders a clean 100x100 hashtag (#) icon used by Web K
+// for the hardcoded General forum topic custom emoji ID (5390854796011906616).
+// Converted to WebP via ffmpeg when available so Web K always treats it as StickerType.Static.
+func generalTopicIconBytes() ([]byte, string) {
+	generalTopicIconOnce.Do(func() {
+		const size = 100
+		img := image.NewNRGBA(image.Rect(0, 0, size, size))
+		drawThickLine := func(x0, y0, x1, y1, radius float64) {
+			dx, dy := x1-x0, y1-y0
+			lenSq := dx*dx + dy*dy
+			for y := range size {
+				for x := range size {
+					px, py := float64(x)+0.5, float64(y)+0.5
+					t := ((px-x0)*dx + (py-y0)*dy) / lenSq
+					if t < 0 {
+						t = 0
+					} else if t > 1 {
+						t = 1
+					}
+					cx, cy := x0+t*dx, y0+t*dy
+					distSq := (px-cx)*(px-cx) + (py-cy)*(py-cy)
+					if distSq <= (radius+0.75)*(radius+0.75) {
+						alpha := uint8(255)
+						if distSq > (radius-0.75)*(radius-0.75) {
+							d := (distSq - (radius-0.75)*(radius-0.75)) / ((radius+0.75)*(radius+0.75) - (radius-0.75)*(radius-0.75))
+							alpha = uint8(255 * (1 - d))
+						}
+						if cur := img.NRGBAAt(x, y); alpha > cur.A {
+							img.SetNRGBA(x, y, color.NRGBA{R: 255, G: 255, B: 255, A: alpha})
+						}
+					}
+				}
+			}
+		}
+		// Slightly slanted '#' matching Telegram's General topic icon.
+		drawThickLine(41, 18, 31, 82, 6.2)
+		drawThickLine(69, 18, 59, 82, 6.2)
+		drawThickLine(19, 37, 83, 37, 6.2)
+		drawThickLine(17, 63, 81, 63, 6.2)
+		var buf bytes.Buffer
+		_ = png.Encode(&buf, img)
+		pngBytes := buf.Bytes()
+		cmd := exec.Command("ffmpeg", "-hide_banner", "-loglevel", "error", "-f", "png_pipe", "-i", "pipe:0", "-c:v", "libwebp", "-lossless", "1", "-f", "webp", "pipe:1")
+		cmd.Stdin = bytes.NewReader(pngBytes)
+		if webpBytes, err := cmd.Output(); err == nil && len(webpBytes) > 0 {
+			generalTopicIconData = webpBytes
+			generalTopicIconMime = "image/webp"
+		} else {
+			generalTopicIconData = pngBytes
+			generalTopicIconMime = "image/png"
+		}
+	})
+	return generalTopicIconData, generalTopicIconMime
+}
 
 // Resolve a peer's photo only through an archived dialog or its saved roster.
 // Input locations never select arbitrary files from the object store.
@@ -91,6 +161,25 @@ func localDoc(asset Asset, date int, original *tg.Document) *tg.Document {
 	return d
 }
 func (a *archiveRPC) emoji(id int64) *tg.Document {
+	if id == generalTopicEmojiID {
+		data, mime := generalTopicIconBytes()
+		fileName := "general.webp"
+		if mime == "image/png" {
+			fileName = "general.png"
+		}
+		return &tg.Document{
+			ID:         generalTopicEmojiID,
+			AccessHash: generalTopicEmojiID,
+			DCID:       archiveDC,
+			MimeType:   mime,
+			Size:       int64(len(data)),
+			Attributes: []tg.DocumentAttributeClass{
+				&tg.DocumentAttributeFilename{FileName: fileName},
+				&tg.DocumentAttributeImageSize{W: 100, H: 100},
+				&tg.DocumentAttributeCustomEmoji{Alt: "#", Free: true, TextColor: true, Stickerset: &tg.InputStickerSetEmpty{}},
+			},
+		}
+	}
 	key := fmt.Sprint("d", id)
 	var asset Asset
 	asset.Key = key
