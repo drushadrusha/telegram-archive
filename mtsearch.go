@@ -203,12 +203,12 @@ func (a *archiveRPC) findPeers(query string, limit int) (*tg.ContactsFound, erro
 		return nil, err
 	}
 	var e wireEntities
-	for _, botID := range []int64{archiveBotID, storyBotID, settingsBotID} {
+	for _, botID := range []int64{archiveBotID, storyBotID, settingsBotID, aiBotID} {
 		bot := archiveBotUser(botID)
-		hay := strings.ToLower(bot.FirstName + " " + bot.Username + " app bot miniapp")
+		hay := strings.ToLower(bot.FirstName + " " + bot.Username + " app bot miniapp ai search")
 		if strings.Contains(hay, term) {
 			out.MyResults = append(out.MyResults, &tg.PeerUser{UserID: botID})
-			out.Users = append(out.Users, bot)
+			e.users = append(e.users, bot)
 		}
 	}
 	for _, h := range hits {
