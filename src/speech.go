@@ -170,46 +170,55 @@ func speechWorker() {
 				path = filepath.Join("examples", filepath.Base(key))
 			}
 		}
-		text := recognize(path)
+		text, err := recognize(path)
 		state := "done"
-		if text == "" {
+		if err != nil || text == "" {
 			state = "failed"
+			if err == nil {
+				err = fmt.Errorf("empty transcript returned by whisper")
+			}
 		}
 		run("update transcripts set state=?,text=? where hash=?", state, text, hash)
+		logWhisperResult(hash, text, err)
 	}
 }
 
-func recognize(path string) string {
+func recognize(path string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Hour)
 	defer cancel()
 	budget := min(free("media")-reserve, int64(256<<20))
 	if budget <= 0 || free("data") < reserve {
-		return ""
+		return "", fmt.Errorf("insufficient disk space")
 	}
 	dir, err := os.MkdirTemp("media/temporary", "speech-")
 	if err != nil {
-		return ""
+		return "", err
 	}
 	defer os.RemoveAll(dir)
 	base := filepath.Join(dir, "audio")
 	// Refuse playlists and remote protocols. Decode only the first audio stream.
-	if exec.CommandContext(ctx, "ffmpeg", "-nostdin", "-v", "error", "-protocol_whitelist", "file", "-format_whitelist", "ogg,mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,mp3,wav,flac,aac", "-i", path, "-map", "0:a:0", "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", "-fs", fmt.Sprint(budget), base+".wav").Run() != nil {
-		return ""
+	if err := exec.CommandContext(ctx, "ffmpeg", "-nostdin", "-v", "error", "-protocol_whitelist", "file", "-format_whitelist", "ogg,mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,mp3,wav,flac,aac", "-i", path, "-map", "0:a:0", "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", "-fs", fmt.Sprint(budget), base+".wav").Run(); err != nil {
+		return "", fmt.Errorf("ffmpeg audio extraction failed: %w", err)
 	}
-	if info, err := os.Stat(base + ".wav"); err != nil || info.Size() >= budget {
-		return ""
+	if info, err := os.Stat(base + ".wav"); err != nil {
+		return "", err
+	} else if info.Size() >= budget {
+		return "", fmt.Errorf("decoded audio exceeds budget")
 	}
 	return transcribeViaHTTP(ctx, base+".wav")
 }
 
-func transcribeViaHTTP(ctx context.Context, wavPath string) string {
+func transcribeViaHTTP(ctx context.Context, wavPath string) (string, error) {
 	endpoint := whisperEndpoint()
-	if endpoint == "" || validateExternalURL(endpoint) != nil {
-		return ""
+	if endpoint == "" {
+		return "", fmt.Errorf("whisper endpoint is not configured")
+	}
+	if err := validateExternalURL(endpoint); err != nil {
+		return "", fmt.Errorf("invalid whisper URL: %w", err)
 	}
 	wavFile, err := os.Open(wavPath)
 	if err != nil {
-		return ""
+		return "", err
 	}
 	defer wavFile.Close()
 
@@ -231,27 +240,27 @@ func transcribeViaHTTP(ctx context.Context, wavPath string) string {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, pr)
 	if err != nil {
 		_ = pr.Close()
-		return ""
+		return "", err
 	}
 	req.Header.Set("Content-Type", writer.FormDataContentType())
 	client := safeExternalHTTPClient(30 * time.Minute)
 	resp, err := client.Do(req)
 	if err != nil {
-		return ""
+		return "", err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return ""
+		return "", fmt.Errorf("whisper HTTP %d", resp.StatusCode)
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	if err != nil {
-		return ""
+		return "", err
 	}
 	var parsed struct {
 		Text string `json:"text"`
 	}
 	if json.Unmarshal(data, &parsed) == nil && strings.TrimSpace(parsed.Text) != "" {
-		return strings.TrimSpace(parsed.Text)
+		return strings.TrimSpace(parsed.Text), nil
 	}
-	return strings.TrimSpace(string(data))
+	return strings.TrimSpace(string(data)), nil
 }

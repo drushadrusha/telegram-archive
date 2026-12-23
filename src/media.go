@@ -295,9 +295,11 @@ func verify(ctx context.Context, t *takeout.Client, id int64) error {
 		}
 	}
 	if e = t.Finish(ctx, state == "Completed"); e != nil && !tgerr.Is(e, "TAKEOUT_ID_INVALID", "TAKEOUT_INVALID") {
+		logImportEvent("Failed", e.Error(), importedChats)
 		return e
 	}
 	run("update jobs set takeout=0,state=?,phase='Downloading',issue=? where id=? and state='Verifying'", state, msg, id)
+	logImportEvent(state, msg, importedChats)
 	if state == "Completed" {
 		clearStage()
 	}

@@ -96,6 +96,9 @@ func (a *archiveRPC) channelMembers(q *tg.ChannelsGetParticipantsRequest) (*tg.C
 	return out, nil
 }
 func (a *archiveRPC) fullChat(key string) (*tg.MessagesChatFull, error) {
+	if cid, ok := a.isLogChannelKey(key); ok {
+		return logChannelFull(cid), nil
+	}
 	var title, kind string
 	if len(key) < 2 || a.archive.QueryRow("select title,kind from chats where id=? and archived=1", key).Scan(&title, &kind) != nil {
 		return nil, tgerr.New(400, "CHAT_ID_INVALID")

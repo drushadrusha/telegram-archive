@@ -359,6 +359,18 @@ func (a *archiveRPC) peerDialogs(q tg.MessagesGetPeerDialogsRequest, state tg.Up
 			continue
 		}
 		seen[key] = true
+		if strings.HasPrefix(key, "c") {
+			if cid, ok := a.isLogChannelKey(key); ok {
+				dlg, msg, chats, users := a.logChannelDialog(cid)
+				entities.chats = append(entities.chats, chats...)
+				entities.users = append(entities.users, users...)
+				res.Dialogs = append(res.Dialogs, dlg)
+				if msg != nil {
+					res.Messages = append(res.Messages, msg)
+				}
+				continue
+			}
+		}
 		if strings.HasPrefix(key, "u") {
 			var uid int64
 			if _, err := fmt.Sscan(key[1:], &uid); err == nil && localBot(uid) {
@@ -551,6 +563,18 @@ func (a *archiveRPC) pinnedDialogs(folder int, state tg.UpdatesState) (*tg.Messa
 	}
 	res.Users = entities.users
 	res.Chats = entities.chats
+	for _, chID := range localLogChannelIDs {
+		if folder != 0 {
+			continue
+		}
+		dlg, msg, chats, users := a.logChannelDialog(chID)
+		res.Dialogs = append([]tg.DialogClass{dlg}, res.Dialogs...)
+		if msg != nil {
+			res.Messages = append([]tg.MessageClass{msg}, res.Messages...)
+		}
+		res.Chats = append(chats, res.Chats...)
+		res.Users = append(users, res.Users...)
+	}
 	for _, botID := range []int64{aiBotID, settingsBotID, storyBotID, archiveBotID} {
 		bf, bp, _ := a.botDialogState(botID)
 		if bf != folder || bp <= 0 {
@@ -574,6 +598,9 @@ func (a *archiveRPC) pinnedDialogs(folder int, state tg.UpdatesState) (*tg.Messa
 }
 func (a *archiveRPC) history(q tg.MessagesGetHistoryRequest) (bin.Encoder, error) {
 	key := a.peerKey(q.Peer)
+	if cid, ok := a.isLogChannelKey(key); ok {
+		return a.logChannelHistory(cid, q)
+	}
 	var title, kind string
 	if key == "" || a.archive.QueryRow("select title,kind from chats where id=? and archived=1", key).Scan(&title, &kind) != nil {
 		return nil, tgerr.New(400, "PEER_ID_INVALID")

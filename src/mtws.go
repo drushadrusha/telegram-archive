@@ -940,7 +940,21 @@ func (w *wsArchiveRPC) OnMessage(s *tgtest.Server, r *tgtest.Request) (err error
 		sess.mu.Unlock()
 		result = &tg.Updates{Date: now, Seq: seq}
 	case tg.MessagesReadHistoryRequestTypeID:
+		var q tg.MessagesReadHistoryRequest
+		if q.Decode(r.Buf) == nil {
+			if cid, ok := a.isLogChannelKey(a.peerKey(q.Peer)); ok {
+				a.readLogChannel(cid, q.MaxID)
+			}
+		}
 		result = &tg.MessagesAffectedMessages{Pts: 1, PtsCount: 0}
+	case tg.ChannelsReadHistoryRequestTypeID:
+		var q tg.ChannelsReadHistoryRequest
+		if q.Decode(r.Buf) == nil {
+			if cid, ok := a.isLogChannelKey(channelKey(q.Channel)); ok {
+				a.readLogChannel(cid, q.MaxID)
+			}
+		}
+		result = &tg.BoolTrue{}
 	case tg.MessagesReadDiscussionRequestTypeID:
 		result = &tg.BoolTrue{}
 	case tg.UpdatesGetChannelDifferenceRequestTypeID:

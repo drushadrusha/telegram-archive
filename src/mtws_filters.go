@@ -27,6 +27,8 @@ func seedSystemFolder() {
 			&tg.InputPeerUser{UserID: storyBotID, AccessHash: storyBotID},
 			&tg.InputPeerUser{UserID: settingsBotID, AccessHash: settingsBotID},
 			&tg.InputPeerUser{UserID: aiBotID, AccessHash: aiBotID},
+			&tg.InputPeerChannel{ChannelID: importLogChannelID, AccessHash: importLogChannelID},
+			&tg.InputPeerChannel{ChannelID: whisperLogChannelID, AccessHash: whisperLogChannelID},
 		},
 	}
 	var buf bin.Buffer
