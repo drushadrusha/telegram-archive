@@ -194,7 +194,13 @@ func handler(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if strings.HasPrefix(p, "/miniapp/") {
-			w.Header().Set("Content-Security-Policy", "default-src 'self'; media-src 'self' blob:; img-src 'self' data: blob: https://tile.openstreetmap.org; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'self' http://127.0.0.1:* http://localhost:*")
+			ancestors := "'self' http://127.0.0.1:8080 http://localhost:8080 http://127.0.0.1:8081 http://localhost:8081"
+			if _, port, found := strings.Cut(r.Host, ":"); found && port != "8080" && port != "8081" {
+				if pnum := number(port); pnum > 0 && pnum < 65536 {
+					ancestors += fmt.Sprintf(" http://127.0.0.1:%d http://localhost:%d", pnum, pnum)
+				}
+			}
+			w.Header().Set("Content-Security-Policy", "default-src 'self'; media-src 'self' blob:; img-src 'self' data: blob: https://tile.openstreetmap.org; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors "+ancestors)
 			http.StripPrefix("/miniapp", http.FileServer(http.Dir("web/dist"))).ServeHTTP(w, r)
 			return
 		}
