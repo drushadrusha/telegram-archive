@@ -1157,6 +1157,28 @@ func (w *wsArchiveRPC) OnMessage(s *tgtest.Server, r *tgtest.Request) (err error
 		result = &tg.MessagesFeaturedStickers{}
 	case tg.MessagesGetEmojiGroupsRequestTypeID, tg.MessagesGetEmojiStickerGroupsRequestTypeID, tg.MessagesGetEmojiStatusGroupsRequestTypeID, tg.MessagesGetEmojiProfilePhotoGroupsRequestTypeID:
 		result = &tg.MessagesEmojiGroups{}
+	case tg.AccountGetDefaultEmojiStatusesRequestTypeID:
+		result = a.defaultEmojiStatuses()
+	case tg.AccountGetRecentEmojiStatusesRequestTypeID:
+		result = a.recentEmojiStatuses()
+	case tg.AccountGetChannelDefaultEmojiStatusesRequestTypeID, tg.AccountGetCollectibleEmojiStatusesRequestTypeID:
+		result = &tg.AccountEmojiStatuses{}
+	case tg.AccountClearRecentEmojiStatusesRequestTypeID:
+		if wdb, closeDB, err := a.writableDB(); err == nil {
+			_, _ = wdb.Exec(`delete from settings where k='recent_emoji_statuses'`)
+			closeDB()
+		}
+		return s.SendBool(r, true)
+	case tg.AccountUpdateEmojiStatusRequestTypeID:
+		var q tg.AccountUpdateEmojiStatusRequest
+		if q.Decode(r.Buf) != nil {
+			return tgerr.New(400, "BAD_REQUEST")
+		}
+		if err := a.saveSelfEmojiStatus(q.EmojiStatus); err != nil {
+			e = err
+			break
+		}
+		return s.SendBool(r, true)
 	case tg.ContactsGetBirthdaysRequestTypeID:
 		result = &tg.ContactsContactBirthdays{}
 	case tg.HelpGetPromoDataRequestTypeID:

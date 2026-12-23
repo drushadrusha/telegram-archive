@@ -92,6 +92,9 @@ func (a *archiveRPC) user(id int64) *tg.User {
  (select name from roster join chats on chats.id=roster.chat where archived=1 and roster.peer=?1 and name!='' limit 1),
  (select name from roster where peer=?1 and name!='' limit 1), ''),
  coalesce((select username from roster where peer=?1 and username!='' limit 1),'')`, key).Scan(&u.FirstName, &u.Username)
+		if st := a.loadSelfEmojiStatus(); st != nil {
+			u.SetEmojiStatus(st)
+		}
 	} else {
 		_ = a.archive.QueryRow(`select coalesce((select name from aliases where peer=?1),
  (select title from chats where archived=1 and id=?1),
@@ -158,6 +161,96 @@ func (a *archiveRPC) assetSize(chat string, msgID int, assetKey string) (int64, 
 	a.cache.sizes[ck] = size
 	a.cache.mu.Unlock()
 	return size, size > 0
+}
+
+type savedEmojiStatus struct {
+	DocumentID int64 `json:"document_id"`
+	Until      int   `json:"until,omitempty"`
+}
+
+func (a *archiveRPC) loadSelfEmojiStatus() tg.EmojiStatusClass {
+	var raw string
+	if a.archive.QueryRow(`select v from settings where k='emoji_status'`).Scan(&raw) != nil || raw == "" {
+		return nil
+	}
+	var st savedEmojiStatus
+	if json.Unmarshal([]byte(raw), &st) != nil || st.DocumentID == 0 {
+		return nil
+	}
+	if st.Until > 0 && int64(st.Until) <= time.Now().Unix() {
+		return nil
+	}
+	out := &tg.EmojiStatus{DocumentID: st.DocumentID}
+	if st.Until > 0 {
+		out.SetUntil(st.Until)
+	}
+	return out
+}
+
+func (a *archiveRPC) saveSelfEmojiStatus(st tg.EmojiStatusClass) error {
+	wdb, closeDB, err := a.writableDB()
+	if err != nil {
+		return err
+	}
+	defer closeDB()
+	if es, ok := st.(*tg.EmojiStatus); ok && es.DocumentID != 0 {
+		until, _ := es.GetUntil()
+		raw, _ := json.Marshal(savedEmojiStatus{DocumentID: es.DocumentID, Until: until})
+		if _, err := wdb.Exec(`insert into settings(k,v) values('emoji_status',?) on conflict(k) do update set v=excluded.v`, string(raw)); err != nil {
+			return err
+		}
+		// Keep a short MRU list of recently used status document IDs.
+		var recRaw string
+		_ = wdb.QueryRow(`select v from settings where k='recent_emoji_statuses'`).Scan(&recRaw)
+		var rec []int64
+		_ = json.Unmarshal([]byte(recRaw), &rec)
+		next := []int64{es.DocumentID}
+		for _, id := range rec {
+			if id != es.DocumentID && len(next) < 32 {
+				next = append(next, id)
+			}
+		}
+		if b, err := json.Marshal(next); err == nil {
+			_, _ = wdb.Exec(`insert into settings(k,v) values('recent_emoji_statuses',?) on conflict(k) do update set v=excluded.v`, string(b))
+		}
+	} else {
+		_, _ = wdb.Exec(`delete from settings where k='emoji_status'`)
+	}
+	a.cache.mu.Lock()
+	a.cache.expires = time.Time{}
+	a.cache.mu.Unlock()
+	return nil
+}
+
+func (a *archiveRPC) defaultEmojiStatuses() *tg.AccountEmojiStatuses {
+	out := &tg.AccountEmojiStatuses{}
+	if set, err := a.archivedEmojiSet(); err == nil && set != nil {
+		for _, doc := range set.Documents {
+			if d, ok := doc.(*tg.Document); ok && d.ID != 0 {
+				out.Statuses = append(out.Statuses, &tg.EmojiStatus{DocumentID: d.ID})
+				if len(out.Statuses) >= 40 {
+					break
+				}
+			}
+		}
+	}
+	out.Hash = int64(len(out.Statuses))
+	return out
+}
+
+func (a *archiveRPC) recentEmojiStatuses() *tg.AccountEmojiStatuses {
+	out := &tg.AccountEmojiStatuses{}
+	var raw string
+	_ = a.archive.QueryRow(`select v from settings where k='recent_emoji_statuses'`).Scan(&raw)
+	var ids []int64
+	_ = json.Unmarshal([]byte(raw), &ids)
+	for _, id := range ids {
+		if id != 0 {
+			out.Statuses = append(out.Statuses, &tg.EmojiStatus{DocumentID: id})
+		}
+	}
+	out.Hash = int64(len(out.Statuses))
+	return out
 }
 
 func (e *wireEntities) add(a *archiveRPC, key, title, kind string) {
