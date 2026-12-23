@@ -326,7 +326,7 @@ func extract(chat string, v tg.MessageClass, names map[string]string) Message {
 	}
 	if r, ok := reply.(*tg.MessageReplyHeader); ok {
 		m.Reply = r.ReplyToMsgID
-		if r.ForumTopic {
+		if r.ForumTopic || r.ReplyToTopID != 0 {
 			m.Topic = r.ReplyToTopID
 			if m.Topic == 0 {
 				m.Topic = m.Reply

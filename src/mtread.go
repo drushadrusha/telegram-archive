@@ -21,6 +21,8 @@ func archiveRequest(id uint32) bin.Object {
 		return &tg.MessagesGetSearchCountersRequest{}
 	case tg.MessagesGetRepliesRequestTypeID:
 		return &tg.MessagesGetRepliesRequest{}
+	case tg.MessagesGetDiscussionMessageRequestTypeID:
+		return &tg.MessagesGetDiscussionMessageRequest{}
 	case tg.MessagesGetMessagesRequestTypeID:
 		return &tg.MessagesGetMessagesRequest{}
 	case tg.ChannelsGetMessagesRequestTypeID:
@@ -71,6 +73,8 @@ func (a *archiveRPC) readMethod(s *tgtest.Server, r *tgtest.Request, id uint32) 
 		return nil, s.SendVector(r, counters...)
 	case *tg.MessagesGetRepliesRequest:
 		return a.lookup(messageLookup{chat: a.peerKey(q.Peer), topic: q.MsgID, limit: q.Limit, before: q.OffsetID, offset: q.AddOffset})
+	case *tg.MessagesGetDiscussionMessageRequest:
+		return a.discussionMessage(q)
 	case *tg.MessagesGetMessagesRequest:
 		return a.lookup(messageLookup{byID: true, ids: q.ID, limit: 100})
 	case *tg.ChannelsGetMessagesRequest:

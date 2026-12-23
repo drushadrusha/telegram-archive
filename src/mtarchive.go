@@ -696,6 +696,9 @@ func (a *archiveRPC) wireMessage(key string, m Message, raw []byte) tg.MessageCl
 				out.Post = original.Post
 				out.PostAuthor = original.PostAuthor
 				out.Reactions = original.Reactions
+				if rep, ok := original.GetReplies(); ok {
+					out.SetReplies(rep)
+				}
 				if md, ok := original.Media.(*tg.MessageMediaDocument); ok {
 					originalDoc, _ = md.Document.(*tg.Document)
 				}

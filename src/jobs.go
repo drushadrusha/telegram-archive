@@ -187,6 +187,7 @@ func scan(ctx context.Context, c *telegram.Client, t *takeout.Client, id int64, 
 				return e
 			}
 			if f, ok := info.FullChat.(*tg.ChannelFull); ok && f.LinkedChatID != 0 {
+				set("linked:"+k, fmt.Sprint(f.LinkedChatID))
 				for _, v := range info.Chats {
 					if g, ok := v.(*tg.Channel); ok && g.ID == f.LinkedChatID {
 						key := fmt.Sprint("c", g.ID)

@@ -1,9 +1,12 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 
+	"github.com/gotd/td/bin"
 	"github.com/gotd/td/tg"
 	"github.com/gotd/td/tgerr"
 )
@@ -129,11 +132,129 @@ func (a *archiveRPC) fullChat(key string) (*tg.MessagesChatFull, error) {
 		}
 		out.FullChat = &tg.ChatFull{ID: id, About: about, Participants: list}
 	} else {
-		out.FullChat = &tg.ChannelFull{ID: id, About: about, CanViewParticipants: true, ParticipantsCount: len(members), ChatPhoto: &tg.PhotoEmpty{}, Pts: 1}
+		full := &tg.ChannelFull{ID: id, About: about, CanViewParticipants: true, ParticipantsCount: len(members), ChatPhoto: &tg.PhotoEmpty{}, Pts: 1}
+		if lid := a.linkedChatID(key); lid != 0 {
+			full.SetLinkedChatID(lid)
+		}
+		out.FullChat = full
 	}
 	out.Users = entities.users
 	out.Chats = entities.chats
 	return out, nil
+}
+
+func (a *archiveRPC) linkedChatID(channelKey string) int64 {
+	if !strings.HasPrefix(channelKey, "c") {
+		return 0
+	}
+	var raw string
+	if a.archive.QueryRow(`select v from settings where k=?`, "linked:"+channelKey).Scan(&raw) == nil {
+		if id, err := strconv.ParseInt(strings.TrimSpace(raw), 10, 64); err == nil && id != 0 {
+			return id
+		}
+	}
+	// Fallback for channels imported before linked:<key> was persisted: scan recent posts' raw Replies.ChannelID.
+	rows, err := a.archive.Query(`select raw from messages where chat=? order by id desc limit 200`, channelKey)
+	if err != nil {
+		return 0
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var buf []byte
+		if rows.Scan(&buf) != nil || len(buf) == 0 {
+			continue
+		}
+		if obj, err := tg.DecodeMessage(&bin.Buffer{Buf: buf}); err == nil {
+			if msg, ok := obj.(*tg.Message); ok {
+				if rep, ok := msg.GetReplies(); ok && rep.ChannelID != 0 {
+					return rep.ChannelID
+				}
+			}
+		}
+	}
+	return 0
+}
+
+func (a *archiveRPC) discussionMessage(q *tg.MessagesGetDiscussionMessageRequest) (*tg.MessagesDiscussionMessage, error) {
+	chanKey := a.peerKey(q.Peer)
+	if !strings.HasPrefix(chanKey, "c") || q.MsgID <= 0 {
+		return nil, tgerr.New(400, "MSG_ID_INVALID")
+	}
+	chanID := number(chanKey[1:])
+	linkedID := a.linkedChatID(chanKey)
+	if linkedID == 0 {
+		return nil, tgerr.New(400, "MSG_ID_INVALID")
+	}
+	discKey := fmt.Sprint("c", linkedID)
+	var discTitle, discKind string
+	if a.archive.QueryRow(`select title, kind from chats where id=? and archived=1`, discKey).Scan(&discTitle, &discKind) != nil {
+		return nil, tgerr.New(400, "CHANNEL_INVALID")
+	}
+	// Find the auto-forwarded post in the linked discussion group.
+	rows, err := a.archive.Query(`select id, coalesce(body,''), raw from messages where chat=? order by id desc`, discKey)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var foundID int
+	var foundBody string
+	var foundRaw []byte
+	for rows.Next() {
+		var id int
+		var body string
+		var raw []byte
+		if rows.Scan(&id, &body, &raw) != nil || len(raw) == 0 {
+			continue
+		}
+		obj, err := tg.DecodeMessage(&bin.Buffer{Buf: raw})
+		if err != nil {
+			continue
+		}
+		msg, ok := obj.(*tg.Message)
+		if !ok {
+			continue
+		}
+		fwd, ok := msg.GetFwdFrom()
+		if !ok || fwd.ChannelPost != q.MsgID {
+			continue
+		}
+		if p, ok := fwd.FromID.(*tg.PeerChannel); ok && p.ChannelID == chanID {
+			foundID = id
+			foundBody = body
+			foundRaw = raw
+			break
+		}
+	}
+	if foundID == 0 {
+		return nil, tgerr.New(400, "MSG_ID_INVALID")
+	}
+	var m Message
+	if err := json.Unmarshal([]byte(foundBody), &m); err != nil {
+		return nil, err
+	}
+	var entities wireEntities
+	entities.add(a, discKey, discTitle, discKind)
+	var chanTitle, chanKind string
+	if a.archive.QueryRow(`select title, kind from chats where id=?`, chanKey).Scan(&chanTitle, &chanKind) == nil {
+		entities.add(a, chanKey, chanTitle, chanKind)
+	}
+	entities.add(a, m.Sender, m.Author, "")
+	wire := a.wireMessage(discKey, m, foundRaw)
+
+	// Find latest reply ID in this thread so Web K displays the thread correctly as read.
+	maxID := foundID
+	_ = a.archive.QueryRow(`select coalesce(max(id), ?) from messages where chat=? and (json_extract(body,'$.Topic')=? or json_extract(body,'$.Reply')=? or id=?)`,
+		foundID, discKey, foundID, foundID, foundID).Scan(&maxID)
+
+	res := &tg.MessagesDiscussionMessage{
+		Messages: []tg.MessageClass{wire},
+		Chats:    entities.chats,
+		Users:    entities.users,
+	}
+	res.SetMaxID(maxID)
+	res.SetReadInboxMaxID(maxID)
+	res.SetReadOutboxMaxID(maxID)
+	return res, nil
 }
 func (a *archiveRPC) commonChats(uid int64, before int64, limit int) (*tg.MessagesChats, error) {
 	rows, err := a.archive.Query(`select c.id,c.title,c.kind from chats c join roster r on r.chat=c.id where r.peer=?1 and c.archived=1 and c.id not like 'u%' and c.kind!='Channel' and (?2=0 or cast(substr(c.id,2) as integer)<?2) order by cast(substr(c.id,2) as integer) desc limit ?3`, fmt.Sprint("u", uid), before, max(1, min(limit, 100)))
