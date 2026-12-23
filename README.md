@@ -50,15 +50,7 @@ services:
     profiles: ["whisper"]
     restart: unless-stopped
     command:
-      - whisper-server
-      - -m
-      - /models/${WHISPER_MODEL:-ggml-small-q5_1.bin}
-      - --host
-      - 0.0.0.0
-      - --port
-      - "8080"
-      - -l
-      - auto
+      - whisper-server -m /models/${WHISPER_MODEL:-ggml-small-q5_1.bin} --host 0.0.0.0 --port 8080 -l auto
     volumes:
       - ./data/whisper:/models:ro
     security_opt: [no-new-privileges:true]
