@@ -20,9 +20,6 @@ import {
   ArrowRight,
   LockKeyhole,
   CloudDownload,
-  Eye,
-  EyeOff,
-  ShieldCheck,
   Plus,
   ChevronRight,
   User,
@@ -43,141 +40,59 @@ function switchProfile(id: string, step: "chats" | "auth") {
   location.reload();
 }
 
-function Unlock({
-  setup,
-  enter,
-}: {
-  setup: boolean;
-  enter: (configure: boolean) => void;
-}) {
-  const [changing, change] = useState(false);
-  const creating = setup || changing;
-  const [show, toggle] = useState(false),
-    [error, set] = useState(""),
-    [busy, wait] = useState(false);
+function AuthRequired() {
+  useTelegramBackButton(telegramClose);
+  const [wallpaper] = useState(readWallpaper);
   return (
-    <div className={styles.unlock}>
-      <form
-        className={styles.login}
-        onSubmit={async (e) => {
-          e.preventDefault();
-          wait(true);
-          try {
-            const data = new FormData(e.currentTarget);
-            if (creating && data.get("value") !== data.get("confirm"))
-              throw Error("The passwords do not match.");
-            await api(
-              setup ? "auth/setup" : "auth/login",
-              setup
-                ? { password: data.get("value") }
-                : {
-                    password: data.get("password"),
-                    value: data.get("value") || "",
-                  },
-            );
-            enter(creating);
-          } catch (e) {
-            set((e as Error).message);
-          } finally {
-            wait(false);
-          }
-        }}
-      >
-        <div className={styles.logo}>
-          <Archive size={54} strokeWidth={1.7} />
-          <span>
-            <LockKeyhole size={18} strokeWidth={2.4} />
-          </span>
-        </div>
-        <h1>
-          {setup
-            ? "Create your archive"
-            : changing
-              ? "Change password"
-              : "Local Archive"}
-        </h1>
-        <p>
-          {creating
-            ? "Choose a local password with at least 12 characters. Keep it separate from your Telegram password."
-            : "Enter your password to unlock your Telegram chat archive."}
-        </p>
-        {(!setup
-          ? [["password", changing ? "Current password" : "Archive password"]]
-          : []
-        )
-          .concat(
-            creating
-              ? [
-                  ["value", "New archive password"],
-                  ["confirm", "Confirm password"],
-                ]
-              : [],
-          )
-          .map(([name, label], i) => (
-            <div key={name} className={styles.field}>
-              <LockKeyhole size={20} />
-              <input
-                aria-label={label}
-                autoComplete={
-                  name === "password" ? "current-password" : "new-password"
-                }
-                type={show ? "text" : "password"}
-                required
-                minLength={name === "password" ? undefined : 12}
-                name={name}
-                placeholder={label}
-                onChange={() => set("")}
-              />
-              {i === 0 && (
-                <button
-                  type="button"
-                  aria-label={show ? "Hide passwords" : "Show passwords"}
-                  onClick={() => toggle(!show)}
-                >
-                  {show ? <EyeOff /> : <Eye />}
-                </button>
-              )}
+    <>
+      <Wallpaper value={wallpaper} />
+      <div className="importerShell">
+        <div className="importerPanel">
+          <header className="appHeader">
+            <h1 className="appHeaderTitle">Authorization required</h1>
+            <span className="appHeaderSpacer" />
+            <button
+              type="button"
+              className="appIconBtn"
+              aria-label="Close"
+              onClick={telegramClose}
+            >
+              <X size={20} />
+            </button>
+          </header>
+          <div className="importerScroll accountPage">
+            <div style={{ display: "flex", flexDirection: "column", gap: 12, paddingTop: 24 }}>
+              <LockKeyhole size={28} style={{ color: "var(--blue)" }} />
+              <p style={{ margin: 0, color: "var(--ink)", fontSize: "0.95rem", lineHeight: 1.5 }}>
+                Your session has expired or HTTP Basic Auth credentials changed.
+              </p>
+              <p style={{ margin: 0, color: "var(--dim)", fontSize: "0.875rem", lineHeight: 1.5 }}>
+                Close and reopen this Mini App from Telegram to refresh authorization. If you opened it directly in a browser, reload the page.
+              </p>
             </div>
-          ))}
-        {error && <small className="error">{error}</small>}
-        <button className="primary" disabled={busy}>
-          {busy
-            ? "Please wait…"
-            : setup
-              ? "Create archive"
-              : changing
-                ? "Change and unlock"
-                : "Unlock archive"}
-          <ArrowRight size={19} />
-        </button>
-        {!setup && (
-          <button
-            type="button"
-            className={styles.change}
-            disabled={busy}
-            onClick={() => {
-              toggle(false);
-              change(!changing);
-              set("");
-            }}
-          >
-            {changing ? "Back to sign in" : "Change password on sign-in"}
-          </button>
-        )}
-      </form>
-      <div className={styles.local}>
-        <ShieldCheck size={16} />
-        Stored on your server
+            <div className="accountActions" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+              <button type="button" className="primary" onClick={telegramClose}>
+                Close
+              </button>
+              <button
+                type="button"
+                onClick={() => location.reload()}
+                style={{ minHeight: 44, border: "1px solid var(--edge)", borderRadius: 10 }}
+              >
+                Reload
+              </button>
+            </div>
+          </div>
+        </div>
       </div>
-    </div>
+    </>
   );
 }
 
 function App() {
   const [s, status] = useState<Status>(),
     [accounts, setAccounts] = useState<Account[]>(),
-    [locked, lock] = useState(false),
-    [setup, initialize] = useState(false),
+    [authRequired, setAuthRequired] = useState(false),
     [notice, notify] = useState(""),
     [theme] = useState(localStorage.theme || "System");
   useTelegramWebAppTheme();
@@ -189,7 +104,7 @@ function App() {
     const alert = (e: Event) => notify((e as CustomEvent).detail),
       out = () => {
         status(undefined);
-        lock(true);
+        setAuthRequired(true);
       };
     window.addEventListener("notice", alert);
     window.addEventListener("locked", out);
@@ -211,22 +126,15 @@ function App() {
     [],
   );
   useEffect(() => {
-    if (locked) return;
+    if (authRequired) return;
     let events: EventSource | undefined,
       dead = false;
     const load = () =>
       api<Status>("status").then((x) => {
         if (!dead) status(x);
       });
-    api<{ needed: boolean }>("auth/setup")
-      .then(async (x) => {
-        if (dead) return;
-        if (x.needed) {
-          initialize(true);
-          lock(true);
-          return;
-        }
-        await Promise.all([load(), loadAccounts()]);
+    Promise.all([load(), loadAccounts()])
+      .then(() => {
         if (dead) return;
         events = new EventSource(base + "events");
         events.onmessage = (e) => {
@@ -238,24 +146,20 @@ function App() {
         events.onerror = () => load().catch(() => {});
       })
       .catch((e) => {
-        if (e.message !== "Locked") warn(e);
+        if (!dead && e.message !== "Unauthorized" && e.message !== "Locked") {
+          warn(e);
+        }
       });
     return () => {
       dead = true;
       events?.close();
     };
-  }, [locked, loadAccounts]);
+  }, [authRequired, loadAccounts]);
   return (
     <main className={styles.app}>
-      {(!s || !accounts) && <Wallpaper value="Auto" />}
-      {locked ? (
-        <Unlock
-          setup={setup}
-          enter={() => {
-            initialize(false);
-            lock(false);
-          }}
-        />
+      {(!s || !accounts) && !authRequired && <Wallpaper value="Auto" />}
+      {authRequired ? (
+        <AuthRequired />
       ) : s && accounts ? (
         new URLSearchParams(location.search).get("app") === "settings" ? (
           <SettingsApp />
