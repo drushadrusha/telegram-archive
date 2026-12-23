@@ -423,7 +423,7 @@ func (w *wsArchiveRPC) OnMessage(s *tgtest.Server, r *tgtest.Request) (err error
 			}
 		}
 		if api := liveLangPackClient(); api != nil {
-			ctx, cancel := context.WithTimeout(r.RequestCtx, 15*time.Second)
+			ctx, cancel := context.WithTimeout(r.RequestCtx, 3*time.Second)
 			defer cancel()
 			if diff, err := api.LangpackGetLangPack(ctx, &q); err == nil {
 				var buf bin.Buffer
@@ -774,14 +774,8 @@ func (w *wsArchiveRPC) OnMessage(s *tgtest.Server, r *tgtest.Request) (err error
 	case tg.LangpackGetDifferenceRequestTypeID:
 		var q tg.LangpackGetDifferenceRequest
 		_ = q.Decode(r.Buf)
-		if api := liveLangPackClient(); api != nil {
-			ctx, cancel := context.WithTimeout(r.RequestCtx, 15*time.Second)
-			defer cancel()
-			if diff, err := api.LangpackGetDifference(ctx, &q); err == nil {
-				result = diff
-				break
-			}
-		}
+		// Never block Web K startup on a live Telegram langpack diff request.
+		// Full packs are fetched once and cached locally via langpack.getLangPack.
 		result = &tg.LangPackDifference{LangCode: q.LangCode, FromVersion: q.FromVersion, Version: q.FromVersion}
 	case tg.LangpackGetLanguagesRequestTypeID:
 		var q tg.LangpackGetLanguagesRequest
@@ -802,7 +796,7 @@ func (w *wsArchiveRPC) OnMessage(s *tgtest.Server, r *tgtest.Request) (err error
 			}
 		}
 		if api := liveLangPackClient(); api != nil {
-			ctx, cancel := context.WithTimeout(r.RequestCtx, 15*time.Second)
+			ctx, cancel := context.WithTimeout(r.RequestCtx, 3*time.Second)
 			defer cancel()
 			if langs, err := api.LangpackGetLanguages(ctx, q.LangPack); err == nil && len(langs) > 0 {
 				vec := tg.LangPackLanguageVector{Elems: langs}
@@ -850,7 +844,7 @@ func (w *wsArchiveRPC) OnMessage(s *tgtest.Server, r *tgtest.Request) (err error
 			}
 		}
 		if api := liveLangPackClient(); api != nil {
-			ctx, cancel := context.WithTimeout(r.RequestCtx, 15*time.Second)
+			ctx, cancel := context.WithTimeout(r.RequestCtx, 3*time.Second)
 			defer cancel()
 			if l, err := api.LangpackGetLanguage(ctx, &q); err == nil {
 				var buf bin.Buffer
