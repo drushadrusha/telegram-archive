@@ -7,12 +7,43 @@ import (
 	"image/color"
 	"image/png"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/gotd/td/tg"
 )
+
+var (
+	emojiThumbMu    sync.RWMutex
+	emojiThumbCache = map[string][]byte{}
+)
+
+// videoEmojiThumb extracts a static WebP thumbnail (type "m") from an archived
+// video/webm custom emoji using ffmpeg so Web K has a valid static thumbnail
+// alongside the animated WebM stream, matching real Telegram documents.
+func videoEmojiThumb(mediaDir, hash string) []byte {
+	if len(hash) != 64 {
+		return nil
+	}
+	emojiThumbMu.RLock()
+	if data, ok := emojiThumbCache[hash]; ok {
+		emojiThumbMu.RUnlock()
+		return data
+	}
+	emojiThumbMu.RUnlock()
+	src := filepath.Join(mediaDir, "objects", hash[:2], hash)
+	cmd := exec.Command("ffmpeg", "-hide_banner", "-loglevel", "error", "-i", src, "-frames:v", "1", "-c:v", "libwebp", "-lossless", "0", "-q:v", "85", "-f", "webp", "pipe:1")
+	data, err := cmd.Output()
+	if err != nil || len(data) == 0 {
+		data = nil
+	}
+	emojiThumbMu.Lock()
+	emojiThumbCache[hash] = data
+	emojiThumbMu.Unlock()
+	return data
+}
 
 const generalTopicEmojiID int64 = 5390854796011906616
 
@@ -182,14 +213,27 @@ func (a *archiveRPC) emoji(id int64) *tg.Document {
 	}
 	key := fmt.Sprint("d", id)
 	var asset Asset
+	var hash string
 	asset.Key = key
 	asset.Kind = "Emoji"
 	asset.Name = key
-	err := a.archive.QueryRow(`select f.size,json_extract(j.value,'$.mime') from files f join refs r using(key) join chats c on c.id=r.chat join messages m on m.chat=r.chat and m.id=r.id,json_each(m.body,'$.Entities') j where f.key=? and f.hash is not null and c.archived=1 and json_extract(j.value,'$.emoji')=f.key limit 1`, key).Scan(&asset.Size, &asset.Mime)
+	err := a.archive.QueryRow(`select f.size,f.hash,json_extract(j.value,'$.mime') from files f join refs r using(key) join chats c on c.id=r.chat join messages m on m.chat=r.chat and m.id=r.id,json_each(m.body,'$.Entities') j where f.key=? and f.hash is not null and c.archived=1 and json_extract(j.value,'$.emoji')=f.key limit 1`, key).Scan(&asset.Size, &hash, &asset.Mime)
 	if err != nil {
 		return nil
 	}
-	return localDoc(asset, 0, nil)
+	switch asset.Mime {
+	case "video/webm":
+		asset.Name = "sticker.webm"
+	case "image/webp":
+		asset.Name = "sticker.webp"
+	}
+	d := localDoc(asset, 0, nil)
+	if asset.Mime == "video/webm" {
+		if thumb := videoEmojiThumb(a.media, hash); len(thumb) > 0 {
+			d.Thumbs = []tg.PhotoSizeClass{&tg.PhotoSize{Type: "m", W: 100, H: 100, Size: len(thumb)}}
+		}
+	}
+	return d
 }
 
 // Rebuild nested media from files that survived the local selection. Do not

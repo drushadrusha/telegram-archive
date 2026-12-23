@@ -799,7 +799,7 @@ func (a *archiveRPC) file(q tg.UploadGetFileRequest) (bin.Encoder, error) {
 			}
 			return &tg.UploadFile{Type: ft, Bytes: img[q.Offset:end]}, nil
 		}
-		if loc.ThumbSize == "" {
+		if loc.ThumbSize == "" || loc.ThumbSize == "m" {
 			key = fmt.Sprint("d", loc.ID)
 		}
 	case *tg.InputPhotoFileLocation:
@@ -875,6 +875,16 @@ func (a *archiveRPC) file(q tg.UploadGetFileRequest) (bin.Encoder, error) {
 		return nil, tgerr.New(400, "FILE_ID_INVALID")
 	}
 	if _, err := hex.DecodeString(hash); err != nil {
+		return nil, tgerr.New(400, "FILE_ID_INVALID")
+	}
+	if loc, ok := q.Location.(*tg.InputDocumentFileLocation); ok && loc.ThumbSize == "m" {
+		if thumb := videoEmojiThumb(a.media, hash); len(thumb) > 0 {
+			end := min(len(thumb), int(q.Offset)+q.Limit)
+			if int(q.Offset) >= len(thumb) {
+				return &tg.UploadFile{Type: &tg.StorageFileWebp{}}, nil
+			}
+			return &tg.UploadFile{Type: &tg.StorageFileWebp{}, Bytes: thumb[q.Offset:end]}, nil
+		}
 		return nil, tgerr.New(400, "FILE_ID_INVALID")
 	}
 	f, err := os.Open(filepath.Join(a.media, "objects", hash[:2], hash))
