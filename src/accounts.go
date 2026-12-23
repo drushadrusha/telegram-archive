@@ -149,7 +149,7 @@ func routeProfile(w http.ResponseWriter, r *http.Request) {
 	profiles.Lock()
 	proxy := profiles.routes[id]
 	profiles.Unlock()
-	if !ok || proxy == nil || strings.HasPrefix(suffix, "auth/") || strings.HasPrefix(suffix, "accounts") || strings.Contains(suffix, "..") {
+	if !ok || proxy == nil || strings.HasPrefix(suffix, "auth/") || strings.HasPrefix(suffix, "accounts") || suffix == "settings/app" || strings.Contains(suffix, "..") {
 		http.NotFound(w, r)
 		return
 	}

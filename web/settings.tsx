@@ -383,8 +383,11 @@ export function SettingsApp() {
                     <input
                       type="password"
                       name="basicAuthPass"
+                      minLength={passDirty && basicAuthPass.length > 0 ? 8 : undefined}
                       placeholder={
-                        hasBasicAuthPass ? "•••••••• (saved)" : "Choose a password"
+                        hasBasicAuthPass
+                          ? "•••••••• (saved)"
+                          : "Choose a password (8+ characters)"
                       }
                       value={basicAuthPass}
                       disabled={basicAuthEnvLocked}
@@ -399,7 +402,7 @@ export function SettingsApp() {
                   <small>
                     {basicAuthEnvLocked
                       ? "Managed via BASIC_AUTH_USER / BASIC_AUTH_PASS environment variables."
-                      : "Disabled by default. Stored hashed with Argon2id; Mini Apps receive a signed session token automatically."}
+                      : "Disabled by default. Minimum 8 characters, stored hashed with Argon2id; changing credentials revokes existing sessions. Always use HTTPS behind a reverse proxy when exposing outside localhost."}
                   </small>
                 </div>
 

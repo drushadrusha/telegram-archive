@@ -165,7 +165,15 @@ func login(w http.ResponseWriter, r *http.Request, b Input) {
 	}
 	key := random()
 	sessions[key] = now.Add(24 * time.Hour)
-	http.SetCookie(w, &http.Cookie{Name: "archive", Value: key, Path: "/", HttpOnly: true, Secure: os.Getenv("SECURE_COOKIE") == "true", SameSite: http.SameSiteStrictMode})
+	http.SetCookie(w, &http.Cookie{
+		Name:     "archive",
+		Value:    key,
+		Path:     "/",
+		HttpOnly: true,
+		Secure:   os.Getenv("SECURE_COOKIE") == "true" || requestScheme(r) == "https",
+		SameSite: http.SameSiteStrictMode,
+		MaxAge:   24 * 60 * 60,
+	})
 }
 func handler(w http.ResponseWriter, r *http.Request) {
 	defer func() {
@@ -179,9 +187,13 @@ func handler(w http.ResponseWriter, r *http.Request) {
 		}
 	}()
 	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("X-Content-Type-Options", "nosniff")
+	setCommonSecurityHeaders(w, r)
 	p := r.URL.Path
 	if profileID == "main" && p == "/apiws" {
+		if !allowed(r) {
+			http.Error(w, "Locked", http.StatusUnauthorized)
+			return
+		}
 		gatewayMT.serveWS(w, r)
 		return
 	}
@@ -207,6 +219,7 @@ func handler(w http.ResponseWriter, r *http.Request) {
 		http.FileServer(http.Dir("web/dist")).ServeHTTP(w, r)
 		return
 	}
+	w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
 	var b Input
 	if r.Method == "POST" {
 		if r.Header.Get("X-Archive") != "1" || r.Header.Get("Sec-Fetch-Site") == "cross-site" {
@@ -216,6 +229,9 @@ func handler(w http.ResponseWriter, r *http.Request) {
 		check(json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&b))
 	} else if r.Method != "GET" {
 		http.Error(w, "Method", 405)
+		return
+	} else if r.Header.Get("Sec-Fetch-Site") == "cross-site" && r.Header.Get("Sec-Fetch-Mode") != "navigate" {
+		http.Error(w, "Forbidden", 403)
 		return
 	}
 	if p == "/api/auth/setup" && r.Method == "GET" {
@@ -263,7 +279,15 @@ func handler(w http.ResponseWriter, r *http.Request) {
 		case "/api/settings/telegram":
 			configureTelegram(b)
 		case "/api/settings/app":
-			run("insert into settings(k,v) values('whisper_url',?) on conflict(k) do update set v=excluded.v", strings.TrimSpace(b.WhisperURL))
+			whisperURL := strings.TrimSpace(b.WhisperURL)
+			if err := validateExternalURL(whisperURL); err != nil {
+				panic("Whisper URL: " + err.Error())
+			}
+			llmURL := strings.TrimSpace(b.LLMURL)
+			if err := validateExternalURL(llmURL); err != nil {
+				panic("LLM URL: " + err.Error())
+			}
+			run("insert into settings(k,v) values('whisper_url',?) on conflict(k) do update set v=excluded.v", whisperURL)
 			tr := strings.TrimSpace(b.Translator)
 			if tr == "" {
 				tr = translatorMyMemory
@@ -274,17 +298,21 @@ func handler(w http.ResponseWriter, r *http.Request) {
 				autoVal = "1"
 			}
 			run("insert into settings(k,v) values('auto_transcribe',?) on conflict(k) do update set v=excluded.v", autoVal)
-			run("insert into settings(k,v) values('llm_url',?) on conflict(k) do update set v=excluded.v", strings.TrimSpace(b.LLMURL))
+			run("insert into settings(k,v) values('llm_url',?) on conflict(k) do update set v=excluded.v", llmURL)
 			run("insert into settings(k,v) values('llm_model',?) on conflict(k) do update set v=excluded.v", strings.TrimSpace(b.LLMModel))
 			if b.LLMAPIKey != "__KEEP__" {
-				run("insert into settings(k,v) values('llm_api_key',?) on conflict(k) do update set v=excluded.v", strings.TrimSpace(b.LLMAPIKey))
+				run("insert into settings(k,v) values('llm_api_key',?) on conflict(k) do update set v=excluded.v", sealSettingSecret(b.LLMAPIKey))
 			}
 			if b.AutoTranscribe {
 				enqueueAllUntranscribed()
 			}
-			saveBasicAuthSettings(b.BasicAuthEnabled, b.BasicAuthUser, b.BasicAuthPass)
-			if basicAuthEnabled() {
-				setMiniAppCookie(w, r, signMiniAppToken(time.Now()))
+			if profileID == "main" {
+				saveBasicAuthSettings(b.BasicAuthEnabled, b.BasicAuthUser, b.BasicAuthPass)
+				if basicAuthEnabled() {
+					setMiniAppCookie(w, r, issueMiniAppSession())
+				} else {
+					clearMiniAppCookie(w, r)
+				}
 			}
 			select {
 			case speechWake <- struct{}{}:
@@ -296,10 +324,24 @@ func handler(w http.ResponseWriter, r *http.Request) {
 		case "/api/auth/login", "/api/auth/password", "/api/auth/setup":
 			login(w, r, b)
 		case "/api/auth/logout":
-			c, _ := r.Cookie("archive")
-			authMu.Lock()
-			delete(sessions, c.Value)
-			authMu.Unlock()
+			if c, err := r.Cookie("archive"); err == nil && c != nil {
+				authMu.Lock()
+				delete(sessions, c.Value)
+				authMu.Unlock()
+			}
+			http.SetCookie(w, &http.Cookie{
+				Name:     "archive",
+				Value:    "",
+				Path:     "/",
+				HttpOnly: true,
+				Secure:   os.Getenv("SECURE_COOKIE") == "true" || requestScheme(r) == "https",
+				SameSite: http.SameSiteStrictMode,
+				MaxAge:   -1,
+			})
+			if c, err := r.Cookie(miniAppAuthCookie); err == nil && c != nil {
+				revokeMiniAppSession(c.Value)
+			}
+			clearMiniAppCookie(w, r)
 		case "/api/settings/pace":
 			if b.Value != "600" && b.Value != "1200" && b.Value != "2400" {
 				panic("Invalid interval")
@@ -502,5 +544,11 @@ func main() {
 	api := requireBasicAuth(http.HandlerFunc(handler))
 	initWebKStatic()
 	log.Print("Local Archive listening on :8080")
-	check((&http.Server{Addr: ":8080", Handler: api, ReadHeaderTimeout: 10 * time.Second}).ListenAndServe())
+	check((&http.Server{
+		Addr:              ":8080",
+		Handler:           api,
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       120 * time.Second,
+		MaxHeaderBytes:    1 << 20,
+	}).ListenAndServe())
 }

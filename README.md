@@ -28,7 +28,7 @@ services:
     ports:
       - "127.0.0.1:8080:8080"
     environment:
-      ARCHIVE_MT_LISTEN: "0.0.0.0:17300"
+      ARCHIVE_MT_LISTEN: "127.0.0.1:17300"
       TG_API_ID: ${TG_API_ID:-}
       TG_API_HASH: ${TG_API_HASH:-}
       # Optional: override when running behind a reverse proxy or on a separate subdomain

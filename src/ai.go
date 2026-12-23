@@ -38,7 +38,7 @@ func llmModel() string {
 }
 
 func llmAPIKey() string {
-	if v := strings.TrimSpace(get("llm_api_key")); v != "" {
+	if v := openSettingSecret(get("llm_api_key")); v != "" {
 		return v
 	}
 	return strings.TrimSpace(envOr("LLM_API_KEY", ""))
@@ -235,6 +235,9 @@ func callOpenAICompatibleLLM(ctx context.Context, question string, hits []ragHit
 	if endpoint == "" {
 		return "", fmt.Errorf("LLM not configured")
 	}
+	if err := validateExternalURL(endpoint); err != nil {
+		return "", err
+	}
 	var ctxBuf strings.Builder
 	for i, h := range hits {
 		dateStr := time.Unix(int64(h.Date), 0).Format("2006-01-02 15:04")
@@ -274,7 +277,7 @@ func callOpenAICompatibleLLM(ctx context.Context, question string, hits []ragHit
 	if key := llmAPIKey(); key != "" {
 		req.Header.Set("Authorization", "Bearer "+key)
 	}
-	client := &http.Client{Timeout: 90 * time.Second}
+	client := safeExternalHTTPClient(90 * time.Second)
 	resp, err := client.Do(req)
 	if err != nil {
 		return "", err
@@ -291,7 +294,7 @@ func callOpenAICompatibleLLM(ctx context.Context, question string, hits []ragHit
 			} `json:"message"`
 		} `json:"choices"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&out); err != nil {
 		return "", err
 	}
 	if len(out.Choices) == 0 || strings.TrimSpace(out.Choices[0].Message.Content) == "" {

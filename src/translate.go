@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"strings"
@@ -71,7 +72,7 @@ func translateViaMyMemory(ctx context.Context, text, toLang string) (string, err
 	if err != nil {
 		return "", err
 	}
-	client := &http.Client{Timeout: 15 * time.Second}
+	client := safeExternalHTTPClient(15 * time.Second)
 	resp, err := client.Do(req)
 	if err != nil {
 		return "", err
@@ -86,7 +87,7 @@ func translateViaMyMemory(ctx context.Context, text, toLang string) (string, err
 		} `json:"responseData"`
 		ResponseStatus int `json:"responseStatus"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&payload); err != nil {
 		return "", err
 	}
 	if payload.ResponseData.TranslatedText == "" {

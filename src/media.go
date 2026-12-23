@@ -312,6 +312,7 @@ func serveFile(w http.ResponseWriter, r *http.Request, key string) {
 			http.NotFound(w, r)
 			return
 		}
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; sandbox")
 		if r.URL.Query().Has("download") {
 			w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": name}))
 		}
@@ -319,7 +320,7 @@ func serveFile(w http.ResponseWriter, r *http.Request, key string) {
 		return
 	}
 	hash := val("select hash from files where key=?", key)
-	if len(hash) != 64 {
+	if !isHex64(hash) {
 		http.NotFound(w, r)
 		return
 	}

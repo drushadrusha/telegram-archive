@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"strings"
 )
 
 const localSchema = `BEGIN;
@@ -116,7 +115,7 @@ func localDelete(b Input) {
 			path := filepath.Join("media/temporary", key)
 			paths = append(paths, path, path+".sha256")
 		}
-		if len(hash) != 64 || strings.Contains(hash, "/") {
+		if !isHex64(hash) {
 			continue
 		}
 		var shared bool

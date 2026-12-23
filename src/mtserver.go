@@ -38,9 +38,13 @@ type connectionProfile struct {
 type grant struct {
 	account, cookie string
 	expires         time.Time
+	authEpoch       uint64
 }
 
 func (g grant) valid() bool {
+	if g.authEpoch != currentBasicAuthEpoch() {
+		return false
+	}
 	authMu.Lock()
 	defer authMu.Unlock()
 	now := time.Now()
@@ -93,7 +97,7 @@ func (g *gateway) issue(account, cookie, addr string) (connectionProfile, error)
 	}
 	token := randBytes(32)
 	exp := time.Now().Add(5 * time.Minute)
-	g.tickets[string(token)] = grant{account, cookie, exp}
+	g.tickets[string(token)] = grant{account: account, cookie: cookie, expires: exp, authEpoch: currentBasicAuthEpoch()}
 	pub := pem.EncodeToMemory(&pem.Block{Type: "RSA PUBLIC KEY", Bytes: x509.MarshalPKCS1PublicKey(&g.key.PublicKey)})
 	return connectionProfile{PublicKey: string(pub), Token: token, Expires: exp.Unix(), Layer: tg.Layer, DC: archiveDC}, nil
 }

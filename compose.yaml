@@ -5,7 +5,7 @@ services:
     ports:
       - "127.0.0.1:${PORT:-8080}:8080"
     environment:
-      ARCHIVE_MT_LISTEN: "0.0.0.0:17300"
+      ARCHIVE_MT_LISTEN: "127.0.0.1:17300"
       TG_API_ID: ${TG_API_ID:-}
       TG_API_HASH: ${TG_API_HASH:-}
       SECURE_COOKIE: ${SECURE_COOKIE:-false}
@@ -24,7 +24,7 @@ services:
     ports:
       - "127.0.0.1:${EMPTY_PORT:-8081}:8080"
     environment:
-      ARCHIVE_MT_LISTEN: "0.0.0.0:17300"
+      ARCHIVE_MT_LISTEN: "127.0.0.1:17300"
       ARCHIVE_PUBLIC_URL: "http://localhost:${EMPTY_PORT:-8081}/miniapp/"
       TG_API_ID: ""
       TG_API_HASH: ""

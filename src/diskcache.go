@@ -21,6 +21,9 @@ func newDiskCache(dir string) *diskCache {
 }
 
 func (c *diskCache) get(name string) ([]byte, bool) {
+	if !validCacheKey(name) {
+		return nil, false
+	}
 	c.mu.Lock()
 	if b, ok := c.mem[name]; ok && len(b) > 0 {
 		c.mu.Unlock()
@@ -38,7 +41,7 @@ func (c *diskCache) get(name string) ([]byte, bool) {
 }
 
 func (c *diskCache) set(name string, data []byte) {
-	if len(data) == 0 {
+	if len(data) == 0 || !validCacheKey(name) {
 		return
 	}
 	if os.MkdirAll(c.dir, 0700) == nil {

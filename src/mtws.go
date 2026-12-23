@@ -1283,13 +1283,13 @@ func (w *wsArchiveRPC) OnMessage(s *tgtest.Server, r *tgtest.Request) (err error
 		if q.Decode(r.Buf) != nil {
 			return tgerr.New(400, "BAD_REQUEST")
 		}
-		result = &tg.WebViewResultURL{Fullsize: true, URL: botAppURL(a.userID(q.Bot))}
+		result = &tg.WebViewResultURL{Fullsize: true, URL: signedBotAppURL(a.userID(q.Bot))}
 	case tg.MessagesRequestSimpleWebViewRequestTypeID:
 		var q tg.MessagesRequestSimpleWebViewRequest
 		if q.Decode(r.Buf) != nil {
 			return tgerr.New(400, "BAD_REQUEST")
 		}
-		result = &tg.WebViewResultURL{Fullsize: true, URL: botAppURL(a.userID(q.Bot))}
+		result = &tg.WebViewResultURL{Fullsize: true, URL: signedBotAppURL(a.userID(q.Bot))}
 	case tg.MessagesRequestMainWebViewRequestTypeID:
 		var q tg.MessagesRequestMainWebViewRequest
 		if q.Decode(r.Buf) != nil {

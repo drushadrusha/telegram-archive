@@ -138,6 +138,7 @@ export async function api<T = unknown>(
   const r = await fetch(
     (path.startsWith("auth/") ||
     path === "accounts" ||
+    path === "settings/app" ||
     path.startsWith("mtproto/")
       ? "/api/"
       : base) + path,

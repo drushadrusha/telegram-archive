@@ -135,8 +135,9 @@ func previewStory(w http.ResponseWriter, r *http.Request, id int) {
 	if asset.Kind == "Photos" {
 		contentType = "image/jpeg"
 	} else if asset.Mime != "" {
-		contentType = asset.Mime
+		contentType = safeMediaContentType(asset.Mime)
 	}
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; sandbox")
 	w.Header().Set("Content-Type", contentType)
 	w.Header().Set("Content-Disposition", "inline")
 	if asset.Size > 0 {

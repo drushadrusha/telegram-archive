@@ -1,15 +1,22 @@
 package main
 
 import (
+	"crypto/tls"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestBasicAuthAndMiniAppSSO(t *testing.T) {
 	fixture(t)
+	revokeBasicAuthSessions()
+	basicAuthFailuresMu.Lock()
+	basicAuthFailures = map[string][]time.Time{}
+	basicAuthFailuresMu.Unlock()
+
 	h := requireBasicAuth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte("ok"))
@@ -23,20 +30,33 @@ func TestBasicAuthAndMiniAppSSO(t *testing.T) {
 		t.Fatalf("expected open by default, got %d", rec.Code)
 	}
 
-	// 2. Enable via settings helper (hashed with Argon2id).
+	// 2. Reject weak password (< 8 chars) and invalid usernames.
+	assertPanics := func(fn func()) {
+		t.Helper()
+		defer func() {
+			if recover() == nil {
+				t.Fatalf("expected panic")
+			}
+		}()
+		fn()
+	}
+	assertPanics(func() { saveBasicAuthSettings(true, "admin", "short") })
+	assertPanics(func() { saveBasicAuthSettings(true, "bad:user", "long-enough-pass") })
+
+	// 3. Enable via settings helper (hashed with Argon2id).
 	saveBasicAuthSettings(true, "admin", "s3cret-pass")
 	if stored := get("basic_auth_hash"); len(stored) != 128 || strings.Contains(stored, "s3cret-pass") {
 		t.Fatalf("expected argon2id hash, got %q", stored)
 	}
 
-	// 3. Reject anonymous requests.
+	// 4. Reject anonymous requests.
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
 	if rec.Code != http.StatusUnauthorized || !strings.Contains(rec.Header().Get("WWW-Authenticate"), "Basic") {
 		t.Fatalf("expected 401 Basic challenge, got %d (%q)", rec.Code, rec.Header().Get("WWW-Authenticate"))
 	}
 
-	// 4. Reject wrong password.
+	// 5. Reject wrong password.
 	req = httptest.NewRequest(http.MethodGet, "/", nil)
 	req.SetBasicAuth("admin", "wrong")
 	rec = httptest.NewRecorder()
@@ -45,32 +65,42 @@ func TestBasicAuthAndMiniAppSSO(t *testing.T) {
 		t.Fatalf("expected 401 for wrong password, got %d", rec.Code)
 	}
 
-	// 5. Accept correct credentials.
-	req = httptest.NewRequest(http.MethodGet, "/", nil)
-	req.SetBasicAuth("admin", "s3cret-pass")
-	rec = httptest.NewRecorder()
-	h.ServeHTTP(rec, req)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("expected 200 for valid Basic Auth, got %d", rec.Code)
+	// 6. Accept correct credentials (and cached fast-path on second request).
+	for i := 0; i < 2; i++ {
+		req = httptest.NewRequest(http.MethodGet, "/", nil)
+		req.SetBasicAuth("admin", "s3cret-pass")
+		rec = httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("attempt %d: expected 200 for valid Basic Auth, got %d", i, rec.Code)
+		}
 	}
 
-	// 6. Mini App signed URL mints HttpOnly cookie for seamless iframe access.
+	// 7. Mini App signed URL redirects (303) stripping mauth and mints revocable HttpOnly cookie.
 	rawURL := signedBotAppURL(settingsBotID)
 	parsed, err := url.Parse(rawURL)
 	if err != nil || parsed.Query().Get("mauth") == "" {
 		t.Fatalf("expected signed mauth param in %q (err=%v)", rawURL, err)
 	}
+	mauthTok := parsed.Query().Get("mauth")
 	rec = httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/miniapp/?app=settings&mauth="+url.QueryEscape(parsed.Query().Get("mauth")), nil))
-	if rec.Code != http.StatusOK {
-		t.Fatalf("expected 200 for signed miniapp load, got %d", rec.Code)
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/miniapp/?app=settings&mauth="+url.QueryEscape(mauthTok), nil))
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("expected 303 redirect to strip mauth, got %d", rec.Code)
+	}
+	loc := rec.Header().Get("Location")
+	if loc != "/miniapp/?app=settings" || strings.Contains(loc, "mauth") {
+		t.Fatalf("expected clean redirect location without mauth, got %q", loc)
 	}
 	cookies := rec.Result().Cookies()
-	if len(cookies) != 1 || cookies[0].Name != miniAppAuthCookie {
-		t.Fatalf("expected %s cookie, got %#v", miniAppAuthCookie, cookies)
+	if len(cookies) != 1 || cookies[0].Name != miniAppAuthCookie || !cookies[0].HttpOnly {
+		t.Fatalf("expected HttpOnly %s cookie, got %#v", miniAppAuthCookie, cookies)
+	}
+	if cookies[0].Value == mauthTok {
+		t.Fatalf("session cookie must be an opaque session ID, not the URL token")
 	}
 
-	// 7. Subsequent API request with cookie succeeds without Basic Auth popup.
+	// 8. Subsequent API request with cookie succeeds without Basic Auth popup.
 	req = httptest.NewRequest(http.MethodGet, "/api/settings/app", nil)
 	req.AddCookie(cookies[0])
 	rec = httptest.NewRecorder()
@@ -79,14 +109,77 @@ func TestBasicAuthAndMiniAppSSO(t *testing.T) {
 		t.Fatalf("expected 200 with miniapp auth cookie, got %d", rec.Code)
 	}
 
-	// 8. Env override takes precedence.
-	t.Setenv("BASIC_AUTH_USER", "envadmin")
-	t.Setenv("BASIC_AUTH_PASS", "envpass")
+	// 9. Changing password immediately revokes old Mini App cookies, mauth tokens, verification cache, and MTProto grants.
+	oldGrant := grant{account: "main", cookie: "local-no-auth", expires: time.Now().Add(time.Hour), authEpoch: currentBasicAuthEpoch()}
+	authMu.Lock()
+	sessions["local-no-auth"] = time.Now().Add(time.Hour)
+	authMu.Unlock()
+	if !oldGrant.valid() {
+		t.Fatalf("expected grant to be valid before password rotation")
+	}
+
+	saveBasicAuthSettings(true, "admin", "new-s3cret-pass")
+
+	if oldGrant.valid() {
+		t.Fatalf("expected MTProto grant to be invalidated after password change")
+	}
+	req = httptest.NewRequest(http.MethodGet, "/api/settings/app", nil)
+	req.AddCookie(cookies[0])
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 for revoked miniapp cookie, got %d", rec.Code)
+	}
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/miniapp/?app=settings&mauth="+url.QueryEscape(mauthTok), nil))
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 for revoked mauth token, got %d", rec.Code)
+	}
 	req = httptest.NewRequest(http.MethodGet, "/", nil)
-	req.SetBasicAuth("envadmin", "envpass")
+	req.SetBasicAuth("admin", "s3cret-pass")
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 for old password after cache invalidation, got %d", rec.Code)
+	}
+
+	// 10. Rate limit brute-force attempts per IP.
+	for i := 0; i < basicAuthMaxFails; i++ {
+		req = httptest.NewRequest(http.MethodGet, "/", nil)
+		req.RemoteAddr = "198.51.100.42:12345"
+		req.SetBasicAuth("admin", "wrong-attempt")
+		rec = httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("failure %d: expected 401, got %d", i, rec.Code)
+		}
+	}
+	req = httptest.NewRequest(http.MethodGet, "/", nil)
+	req.RemoteAddr = "198.51.100.42:12346"
+	req.SetBasicAuth("admin", "new-s3cret-pass")
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("expected 429 after %d failed attempts, got %d", basicAuthMaxFails, rec.Code)
+	}
+
+	// 11. Env override takes precedence and sets Secure cookie on TLS.
+	t.Setenv("BASIC_AUTH_USER", "envadmin")
+	t.Setenv("BASIC_AUTH_PASS", "envpass-1234")
+	req = httptest.NewRequest(http.MethodGet, "/", nil)
+	req.RemoteAddr = "203.0.113.10:5555"
+	req.SetBasicAuth("envadmin", "envpass-1234")
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200 for env override credentials, got %d", rec.Code)
+	}
+
+	// 12. TLS request cannot be downgraded to http by X-Forwarded-Proto.
+	tlsReq := httptest.NewRequest(http.MethodGet, "https://example.com/", nil)
+	tlsReq.TLS = &tls.ConnectionState{}
+	tlsReq.Header.Set("X-Forwarded-Proto", "http")
+	if got := requestScheme(tlsReq); got != "https" {
+		t.Fatalf("expected https for TLS request even with spoofed X-Forwarded-Proto, got %q", got)
 	}
 }

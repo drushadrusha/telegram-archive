@@ -189,7 +189,7 @@ func recognize(path string) string {
 
 func transcribeViaHTTP(ctx context.Context, wavPath string) string {
 	endpoint := whisperEndpoint()
-	if endpoint == "" {
+	if endpoint == "" || validateExternalURL(endpoint) != nil {
 		return ""
 	}
 	wavFile, err := os.Open(wavPath)
@@ -219,7 +219,7 @@ func transcribeViaHTTP(ctx context.Context, wavPath string) string {
 		return ""
 	}
 	req.Header.Set("Content-Type", writer.FormDataContentType())
-	client := &http.Client{Timeout: 30 * time.Minute}
+	client := safeExternalHTTPClient(30 * time.Minute)
 	resp, err := client.Do(req)
 	if err != nil {
 		return ""

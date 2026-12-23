@@ -9,6 +9,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -178,9 +179,11 @@ func newCustomWSListener(addr net.Addr) (net.Listener, http.Handler) {
 }
 
 func (l *customWSListener) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	// Origin validation is enforced strictly by allowedWSOrigin(r) in gateway.serveWS
+	// before handing off to ServeHTTP, supporting loopback, reverse proxies, and custom domains.
 	wsConn, err := websocket.Accept(w, r, &websocket.AcceptOptions{
-		Subprotocols:   []string{"binary"},
-		OriginPatterns: []string{"127.0.0.1:*", "localhost:*", "127.0.0.1", "localhost"},
+		Subprotocols:       []string{"binary"},
+		InsecureSkipVerify: true,
 	})
 	if err != nil {
 		return
@@ -263,18 +266,46 @@ func (g *gateway) ensureWS() (http.Handler, error) {
 	return handler, nil
 }
 
-func allowedWSOrigin(origin string) bool {
+func allowedWSOrigin(r *http.Request) bool {
+	origin := strings.TrimSpace(r.Header.Get("Origin"))
 	if origin == "" {
 		return true
 	}
-	return strings.HasPrefix(origin, "http://127.0.0.1:") ||
-		strings.HasPrefix(origin, "http://localhost:") ||
-		origin == "http://127.0.0.1" ||
-		origin == "http://localhost"
+	u, err := url.Parse(origin)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
+		return false
+	}
+	norm := u.Scheme + "://" + u.Host
+	if r.Host != "" && validHostHeader(r.Host) {
+		reqScheme := requestScheme(r)
+		if strings.EqualFold(norm, reqScheme+"://"+r.Host) {
+			return true
+		}
+		// Allow loopback 127.0.0.1 <-> localhost on the same scheme/port.
+		reqHost, reqPort, err := net.SplitHostPort(r.Host)
+		if err != nil {
+			reqHost = r.Host
+		}
+		if reqHost == "127.0.0.1" || reqHost == "localhost" {
+			origHost, origPort, err := net.SplitHostPort(u.Host)
+			if err != nil {
+				origHost = u.Host
+			}
+			if (origHost == "127.0.0.1" || origHost == "localhost") && origPort == reqPort && u.Scheme == reqScheme {
+				return true
+			}
+		}
+	}
+	for _, env := range []string{"ARCHIVE_PARENT_ORIGIN", "ARCHIVE_PUBLIC_URL"} {
+		if allowed := originFromURL(os.Getenv(env)); allowed != "" && strings.EqualFold(norm, allowed) {
+			return true
+		}
+	}
+	return false
 }
 
 func (g *gateway) serveWS(w http.ResponseWriter, r *http.Request) {
-	if !allowedWSOrigin(r.Header.Get("Origin")) {
+	if !allowedWSOrigin(r) {
 		http.Error(w, "Forbidden", http.StatusForbidden)
 		return
 	}
