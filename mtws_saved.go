@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/gotd/td/bin"
@@ -223,5 +224,55 @@ func (a *archiveRPC) forwardMessageToSaved(fromKey string, srcID int) (int, tg.M
 	a.cache.expires = time.Time{}
 	a.cache.mu.Unlock()
 	return nextID, a.wireMessage(selfKey, m, outRaw), nil
+}
+
+func (a *archiveRPC) deleteArchivedDialog(key string) error {
+	if key == "" {
+		return nil
+	}
+	selfKey := fmt.Sprintf("u%d", a.self)
+	if key == selfKey {
+		a.clearSavedMessages()
+		return nil
+	}
+	// Never delete local archive bots or imported saved messages container unexpectedly.
+	if strings.HasPrefix(key, "u") {
+		var uid int64
+		if _, err := fmt.Sscan(key[1:], &uid); err == nil && localBot(uid) {
+			return nil
+		}
+	}
+	wdb, closeDB, err := a.writableDB()
+	if err != nil {
+		return err
+	}
+	defer closeDB()
+	tx, err := wdb.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	for _, stmt := range []string{
+		"delete from versions where chat=?",
+		"delete from messages where chat=?",
+		"delete from refs where chat=?",
+		"delete from roster where chat=?",
+		"delete from roster_state where chat=?",
+	} {
+		if _, err := tx.Exec(stmt, key); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.Exec("update chats set archived=0 where id=?", key); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	a.cache.mu.Lock()
+	a.cache.expires = time.Time{}
+	a.cache.mu.Unlock()
+	archiveDataVersion.Add(1)
+	return nil
 }
 

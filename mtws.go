@@ -694,15 +694,80 @@ func (w *wsArchiveRPC) OnMessage(s *tgtest.Server, r *tgtest.Request) (err error
 		if q.Decode(r.Buf) != nil {
 			return tgerr.New(400, "BAD_REQUEST")
 		}
-		selfKey := fmt.Sprintf("u%d", a.self)
 		target := a.peerKey(q.Peer)
 		if _, ok := q.Peer.(*tg.InputPeerSelf); ok {
-			target = selfKey
+			target = fmt.Sprintf("u%d", a.self)
 		}
-		if target == selfKey {
-			a.clearSavedMessages()
+		if err := a.deleteArchivedDialog(target); err != nil {
+			e = err
+			break
 		}
-		result = &tg.MessagesAffectedHistory{Pts: 1, PtsCount: 0, Offset: 0}
+		sess.mu.Lock()
+		pts := max(1, sess.pts)
+		sess.mu.Unlock()
+		result = &tg.MessagesAffectedHistory{Pts: pts, PtsCount: 0, Offset: 0}
+	case tg.ChannelsDeleteHistoryRequestTypeID:
+		var q tg.ChannelsDeleteHistoryRequest
+		if q.Decode(r.Buf) != nil {
+			return tgerr.New(400, "BAD_REQUEST")
+		}
+		if ch, ok := q.Channel.(*tg.InputChannel); ok {
+			if err := a.deleteArchivedDialog(fmt.Sprintf("c%d", ch.ChannelID)); err != nil {
+				e = err
+				break
+			}
+		}
+		sess.mu.Lock()
+		seq := max(1, sess.seq)
+		sess.mu.Unlock()
+		result = &tg.Updates{Date: now, Seq: seq}
+	case tg.ChannelsLeaveChannelRequestTypeID:
+		var q tg.ChannelsLeaveChannelRequest
+		if q.Decode(r.Buf) != nil {
+			return tgerr.New(400, "BAD_REQUEST")
+		}
+		if ch, ok := q.Channel.(*tg.InputChannel); ok {
+			if err := a.deleteArchivedDialog(fmt.Sprintf("c%d", ch.ChannelID)); err != nil {
+				e = err
+				break
+			}
+		}
+		sess.mu.Lock()
+		seq := max(1, sess.seq)
+		sess.mu.Unlock()
+		result = &tg.Updates{Date: now, Seq: seq}
+	case tg.MessagesDeleteChatRequestTypeID:
+		var q tg.MessagesDeleteChatRequest
+		if q.Decode(r.Buf) != nil {
+			return tgerr.New(400, "BAD_REQUEST")
+		}
+		if err := a.deleteArchivedDialog(fmt.Sprintf("g%d", q.ChatID)); err != nil {
+			e = err
+			break
+		}
+		return s.SendBool(r, true)
+	case tg.MessagesDeleteChatUserRequestTypeID:
+		var q tg.MessagesDeleteChatUserRequest
+		if q.Decode(r.Buf) != nil {
+			return tgerr.New(400, "BAD_REQUEST")
+		}
+		isSelf := false
+		switch u := q.UserID.(type) {
+		case *tg.InputUserSelf:
+			isSelf = true
+		case *tg.InputUser:
+			isSelf = u.UserID == a.self
+		}
+		if isSelf {
+			if err := a.deleteArchivedDialog(fmt.Sprintf("g%d", q.ChatID)); err != nil {
+				e = err
+				break
+			}
+		}
+		sess.mu.Lock()
+		seq := max(1, sess.seq)
+		sess.mu.Unlock()
+		result = &tg.Updates{Date: now, Seq: seq}
 	case tg.MessagesReadHistoryRequestTypeID:
 		result = &tg.MessagesAffectedMessages{Pts: 1, PtsCount: 0}
 	case tg.ChannelsGetChannelRecommendationsRequestTypeID:

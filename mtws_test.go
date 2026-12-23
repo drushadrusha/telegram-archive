@@ -219,6 +219,25 @@ func TestArchiveWebSocketMTProto(t *testing.T) {
 			t.Fatalf("messages.getPeerDialogs returned unexpected result: %#v err=%v", pd, err)
 		}
 		t.Log("MessagesGetPeerDialogs ok")
+		// Deleting a dialog removes it from archive and peerDialogs.
+		if _, err := api.MessagesDeleteHistory(ctx, &tg.MessagesDeleteHistoryRequest{
+			Peer: &tg.InputPeerChat{ChatID: 11},
+		}); err != nil {
+			t.Fatalf("messages.deleteHistory: %v", err)
+		}
+		pdAfter, err := api.MessagesGetPeerDialogs(ctx, []tg.InputDialogPeerClass{
+			&tg.InputDialogPeer{Peer: &tg.InputPeerChat{ChatID: 11}},
+		})
+		if err != nil || len(pdAfter.Dialogs) != 0 {
+			t.Fatalf("expected deleted dialog to be gone from peerDialogs, got %#v err=%v", pdAfter, err)
+		}
+		if n := val("select archived from chats where id='g11'"); n != "0" {
+			t.Fatalf("expected g11 archived=0 after delete, got %q", n)
+		}
+		if n := val("select count(*) from messages where chat='g11'"); n != "0" {
+			t.Fatalf("expected g11 messages removed after delete, got %q", n)
+		}
+		t.Log("MessagesDeleteHistory ok")
 		runCancel()
 		return nil
 	})
