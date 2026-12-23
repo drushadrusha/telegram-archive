@@ -72,6 +72,19 @@ export function SettingsApp() {
       .finally(() => setLoading(false));
   }, []);
 
+  // Poll transcription progress every 3s while Whisper has queued items.
+  useEffect(() => {
+    if (!stats || stats.queued <= 0) return;
+    const id = setInterval(() => {
+      api<AppSettings>("settings/app")
+        .then((res) => {
+          if (res.speechStats) setStats(res.speechStats);
+        })
+        .catch(() => {});
+    }, 3000);
+    return () => clearInterval(id);
+  }, [stats?.queued]);
+
   async function save(e: React.FormEvent) {
     e.preventDefault();
     setBusy(true);
@@ -202,12 +215,132 @@ export function SettingsApp() {
                     Auto-transcribe all voice &amp; video messages
                   </span>
                 </label>
-                {stats && (
-                  <small>
-                    Done: {stats.done} · Queued: {stats.queued} · Pending:{" "}
-                    {stats.pending} · Failed: {stats.failed}
-                  </small>
-                )}
+                {stats && (() => {
+                  const total =
+                    stats.done + stats.queued + stats.pending + stats.failed;
+                  const pct = (n: number) =>
+                    total > 0 ? `${(n / total) * 100}%` : "0%";
+                  const donePct =
+                    total > 0 ? Math.round((stats.done / total) * 100) : 0;
+                  const legend = [
+                    { label: "Done", count: stats.done, color: "#2ecc71" },
+                    { label: "Queued", count: stats.queued, color: "#3390ec" },
+                    { label: "Failed", count: stats.failed, color: "#e53935" },
+                    {
+                      label: "Pending",
+                      count: stats.pending,
+                      color: "var(--muted, #8e98a4)",
+                    },
+                  ];
+                  return (
+                    <div
+                      style={{
+                        marginTop: 8,
+                        padding: "10px 12px",
+                        borderRadius: 12,
+                        background: "var(--hover)",
+                        border: "1px solid var(--edge)",
+                        display: "flex",
+                        flexDirection: "column",
+                        gap: 8,
+                      }}
+                    >
+                      <div
+                        style={{
+                          display: "flex",
+                          justifyContent: "space-between",
+                          alignItems: "center",
+                          fontSize: "0.82rem",
+                        }}
+                      >
+                        <span style={{ fontWeight: 600 }}>
+                          {stats.queued > 0
+                            ? "Transcribing…"
+                            : total > 0 && stats.done === total
+                              ? "All transcribed"
+                              : "Transcription progress"}
+                        </span>
+                        <span style={{ opacity: 0.75, fontVariantNumeric: "tabular-nums" }}>
+                          {stats.done} / {total} ({donePct}%)
+                        </span>
+                      </div>
+                      <div
+                        style={{
+                          width: "100%",
+                          height: 8,
+                          borderRadius: 999,
+                          background: "var(--edge)",
+                          overflow: "hidden",
+                          display: "flex",
+                          gap: 1,
+                        }}
+                      >
+                        {stats.done > 0 && (
+                          <div
+                            title={`Done: ${stats.done}`}
+                            style={{
+                              width: pct(stats.done),
+                              background: "#2ecc71",
+                              transition: "width 0.4s ease",
+                            }}
+                          />
+                        )}
+                        {stats.queued > 0 && (
+                          <div
+                            title={`Queued: ${stats.queued}`}
+                            style={{
+                              width: pct(stats.queued),
+                              background: "#3390ec",
+                              transition: "width 0.4s ease",
+                            }}
+                          />
+                        )}
+                        {stats.failed > 0 && (
+                          <div
+                            title={`Failed: ${stats.failed}`}
+                            style={{
+                              width: pct(stats.failed),
+                              background: "#e53935",
+                              transition: "width 0.4s ease",
+                            }}
+                          />
+                        )}
+                      </div>
+                      <div
+                        style={{
+                          display: "flex",
+                          flexWrap: "wrap",
+                          gap: "6px 12px",
+                          fontSize: "0.78rem",
+                        }}
+                      >
+                        {legend.map((item) => (
+                          <span
+                            key={item.label}
+                            style={{
+                              display: "inline-flex",
+                              alignItems: "center",
+                              gap: 5,
+                              opacity: item.count > 0 ? 1 : 0.45,
+                              fontVariantNumeric: "tabular-nums",
+                            }}
+                          >
+                            <span
+                              style={{
+                                width: 8,
+                                height: 8,
+                                borderRadius: "50%",
+                                background: item.color,
+                                display: "inline-block",
+                              }}
+                            />
+                            {item.label} <b>{item.count}</b>
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  );
+                })()}
                 <button
                   type="button"
                   disabled={queueBusy}
