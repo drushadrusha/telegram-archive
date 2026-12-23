@@ -235,10 +235,16 @@ func (a *archiveRPC) deleteArchivedDialog(key string) error {
 		a.clearSavedMessages()
 		return nil
 	}
-	// Never delete local archive bots or imported saved messages container unexpectedly.
+	// Never delete local archive bots; for Archive AI clear its chat history.
 	if strings.HasPrefix(key, "u") {
 		var uid int64
 		if _, err := fmt.Sscan(key[1:], &uid); err == nil && localBot(uid) {
+			if uid == aiBotID {
+				if wdb, closeDB, err := a.writableDB(); err == nil {
+					_, _ = wdb.Exec("delete from messages where chat=?", key)
+					closeDB()
+				}
+			}
 			return nil
 		}
 	}

@@ -317,9 +317,10 @@ async function start() {
   void setupAccountSwitcher();
   const syncSavedChat = () => {
     const peerEl = document.querySelector(".chat.active .topbar [data-peer-id]");
+    const peerId = peerEl?.getAttribute("data-peer-id");
     document.body.classList.toggle(
       "is-saved-chat",
-      peerEl?.getAttribute("data-peer-id") === String(selfId),
+      peerId === String(selfId) || peerId === "777000104",
     );
   };
   window.addEventListener("hashchange", syncSavedChat);

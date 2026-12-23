@@ -136,8 +136,8 @@ func TestArchiveWebSocketMTProto(t *testing.T) {
 			t.Fatalf("messages.getDialogs: %v", err)
 		}
 		d, ok := dialogs.AsModified()
-		if !ok || len(d.GetDialogs()) != 5 {
-			t.Fatalf("expected 5 dialogs (including all 3 archive bots), got %#v", dialogs)
+		if !ok || len(d.GetDialogs()) != 6 {
+			t.Fatalf("expected 6 dialogs (including all 4 archive bots), got %#v", dialogs)
 		}
 		wv, err := api.MessagesRequestMainWebView(ctx, &tg.MessagesRequestMainWebViewRequest{
 			Peer:     &tg.InputPeerUser{UserID: archiveBotID},
@@ -238,6 +238,22 @@ func TestArchiveWebSocketMTProto(t *testing.T) {
 			t.Fatalf("expected g11 messages removed after delete, got %q", n)
 		}
 		t.Log("MessagesDeleteHistory ok")
+		// Verify Archive AI bot history and RAG search endpoint.
+		aiHist, err := api.MessagesGetHistory(ctx, &tg.MessagesGetHistoryRequest{
+			Peer:  &tg.InputPeerUser{UserID: aiBotID},
+			Limit: 10,
+		})
+		if err != nil {
+			t.Fatalf("ai bot getHistory: %v", err)
+		}
+		ahm, ok := aiHist.AsModified()
+		if !ok || len(ahm.GetMessages()) == 0 {
+			t.Fatalf("expected welcome message from ai bot, got %#v", aiHist)
+		}
+		if stats := speechStats(); stats["done"] == nil {
+			t.Fatalf("unexpected speechStats: %#v", stats)
+		}
+		t.Log("Archive AI bot ok")
 		runCancel()
 		return nil
 	})

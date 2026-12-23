@@ -290,6 +290,9 @@ func verify(ctx context.Context, t *takeout.Client, id int64) error {
 	}
 	if len(importedChats) > 0 {
 		gatewayMT.notifyImported(profileID, importedChats)
+		if autoTranscribeEnabled() {
+			enqueueAllUntranscribed()
+		}
 	}
 	if e = t.Finish(ctx, state == "Completed"); e != nil && !tgerr.Is(e, "TAKEOUT_ID_INVALID", "TAKEOUT_INVALID") {
 		return e

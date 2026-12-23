@@ -128,10 +128,10 @@ func allowed(r *http.Request) bool {
 
 type Input struct {
 	MediaSelection
-	Value, Password, APIID, APIHash, Account, Chat, Key, WhisperURL, Translator string
-	Chats                                               []string
-	Full                                                bool
-	ID                                                  int64
+	Value, Password, APIID, APIHash, Account, Chat, Key, WhisperURL, Translator, LLMURL, LLMModel, LLMAPIKey string
+	Chats                                                                                                   []string
+	Full, AutoTranscribe                                                                                    bool
+	ID                                                                                                      int64
 }
 
 func login(w http.ResponseWriter, r *http.Request, b Input) {
@@ -268,10 +268,26 @@ func handler(w http.ResponseWriter, r *http.Request) {
 				tr = translatorMyMemory
 			}
 			run("insert into settings(k,v) values('translator',?) on conflict(k) do update set v=excluded.v", tr)
+			autoVal := "0"
+			if b.AutoTranscribe {
+				autoVal = "1"
+			}
+			run("insert into settings(k,v) values('auto_transcribe',?) on conflict(k) do update set v=excluded.v", autoVal)
+			run("insert into settings(k,v) values('llm_url',?) on conflict(k) do update set v=excluded.v", strings.TrimSpace(b.LLMURL))
+			run("insert into settings(k,v) values('llm_model',?) on conflict(k) do update set v=excluded.v", strings.TrimSpace(b.LLMModel))
+			if b.LLMAPIKey != "__KEEP__" {
+				run("insert into settings(k,v) values('llm_api_key',?) on conflict(k) do update set v=excluded.v", strings.TrimSpace(b.LLMAPIKey))
+			}
+			if b.AutoTranscribe {
+				enqueueAllUntranscribed()
+			}
 			select {
 			case speechWake <- struct{}{}:
 			default:
 			}
+		case "/api/speech/enqueue-all":
+			queued := enqueueAllUntranscribed()
+			out = M{"queued": queued, "stats": speechStats()}
 		case "/api/auth/login", "/api/auth/password", "/api/auth/setup":
 			login(w, r, b)
 		case "/api/auth/logout":
@@ -326,9 +342,15 @@ func handler(w http.ResponseWriter, r *http.Request) {
 			out = M{"bootId": currentBootID()}
 		case "/api/settings/app":
 			out = M{
-				"whisperUrl": get("whisper_url"),
-				"whisperEnv": strings.TrimSpace(os.Getenv("WHISPER_URL")),
-				"translator": activeTranslator(),
+				"whisperUrl":     get("whisper_url"),
+				"whisperEnv":     strings.TrimSpace(os.Getenv("WHISPER_URL")),
+				"translator":     activeTranslator(),
+				"autoTranscribe": autoTranscribeEnabled(),
+				"speechStats":    speechStats(),
+				"llmUrl":         get("llm_url"),
+				"llmEnv":         strings.TrimSpace(os.Getenv("LLM_URL")),
+				"llmModel":       get("llm_model"),
+				"hasLlmApiKey":   llmAPIKey() != "",
 			}
 		case "/api/status":
 			out = status()

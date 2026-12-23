@@ -19,6 +19,9 @@ var storyArchiveAvatarPNG []byte
 //go:embed bot_settings.png
 var settingsAvatarPNG []byte
 
+//go:embed bot_ai.png
+var aiAvatarPNG []byte
+
 const (
 	archiveBotPhotoID  int64 = 7770001001
 	storyBotPhotoID    int64 = 7770001011
@@ -31,6 +34,8 @@ func botPhotoID(id int64) int64 {
 		return storyBotPhotoID
 	case settingsBotID:
 		return settingsBotPhotoID
+	case aiBotID:
+		return aiBotPhotoID
 	default:
 		return archiveBotPhotoID
 	}
@@ -44,6 +49,8 @@ func botAvatarBytes(photoID int64) []byte {
 		return storyArchiveAvatarPNG
 	case settingsBotPhotoID:
 		return settingsAvatarPNG
+	case aiBotPhotoID:
+		return aiAvatarPNG
 	}
 	return nil
 }
@@ -64,7 +71,9 @@ const (
 	settingsBotID int64 = 777000103
 )
 
-func localBot(id int64) bool { return id == archiveBotID || id == storyBotID || id == settingsBotID }
+func localBot(id int64) bool {
+	return id == archiveBotID || id == storyBotID || id == settingsBotID || id == aiBotID
+}
 
 func botAppURL(id int64) string {
 	if id == storyBotID || id == settingsBotID {
@@ -101,6 +110,10 @@ func archiveBotUser(id int64) *tg.User {
 	case settingsBotID:
 		u.FirstName = "Settings"
 		u.Username = "archive_settings_bot"
+	case aiBotID:
+		u.FirstName = "Archive AI"
+		u.Username = "archive_ai_bot"
+		u.BotHasMainApp = false
 	}
 	return u
 }
@@ -125,6 +138,12 @@ func archiveBotMeta(id int64) (msgID int, about, description, message, button st
 			"Configure Whisper transcription API URL and message translator right inside Telegram Web.",
 			"Open Settings to configure Whisper and translator.",
 			"Open Settings"
+	case aiBotID:
+		return aiBotMsgID,
+			"AI assistant searching your Telegram archive and Whisper transcripts",
+			"Ask any question about your archived chats, voice messages, and video notes. Powered by SQLite FTS5 + Whisper + optional OpenAI-compatible LLM (Ollama, OpenAI, LM Studio).",
+			"Привет! Я ищу по твоему архиву сообщений и расшифровкам Whisper.\n\nНапиши любой вопрос — например: «когда договаривались про машину?» или «найди ссылку на бар». Для AI-ответов можно подключить Ollama / OpenAI-compatible endpoint в Settings.",
+			""
 	}
 	return archiveBotMsgID,
 		"Local Telegram Chat Archive Mini App",
@@ -135,13 +154,15 @@ func archiveBotMeta(id int64) (msgID int, about, description, message, button st
 
 func archiveBotMessage(id int64) *tg.Message {
 	msgID, _, _, text, button := archiveBotMeta(id)
-	return &tg.Message{
+	msg := &tg.Message{
 		ID:      msgID,
 		PeerID:  &tg.PeerUser{UserID: id},
 		FromID:  &tg.PeerUser{UserID: id},
 		Date:    int(time.Now().Unix()),
 		Message: text,
-		ReplyMarkup: &tg.ReplyInlineMarkup{
+	}
+	if button != "" {
+		msg.ReplyMarkup = &tg.ReplyInlineMarkup{
 			Rows: []tg.KeyboardInlineButtonRow{{
 				Buttons: []tg.KeyboardInlineButton{
 					{
@@ -152,28 +173,31 @@ func archiveBotMessage(id int64) *tg.Message {
 					},
 				},
 			}},
-		},
+		}
 	}
+	return msg
 }
 
 func archiveBotFullUser(id int64) *tg.UsersUserFull {
-	appURL := botAppURL(id)
 	bot := archiveBotUser(id)
 	_, about, description, _, button := archiveBotMeta(id)
+	botInfo := tg.BotInfo{
+		UserID:      id,
+		Description: description,
+	}
+	if button != "" {
+		botInfo.MenuButton = &tg.BotMenuButton{
+			Text: button,
+			URL:  botAppURL(id),
+		}
+	}
 	return &tg.UsersUserFull{
 		FullUser: tg.UserFull{
 			ID:             id,
 			About:          about,
 			Settings:       tg.PeerSettings{},
 			NotifySettings: tg.PeerNotifySettings{},
-			BotInfo: tg.BotInfo{
-				UserID:      id,
-				Description: description,
-				MenuButton: &tg.BotMenuButton{
-					Text: button,
-					URL:  appURL,
-				},
-			},
+			BotInfo:        botInfo,
 		},
 		Users: []tg.UserClass{bot},
 	}

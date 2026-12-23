@@ -287,7 +287,7 @@ func (w *wsArchiveRPC) OnMessage(s *tgtest.Server, r *tgtest.Request) (err error
 			break
 		}
 		if q.FolderID == 0 && q.OffsetID == 0 && q.OffsetDate == 0 {
-			res = injectArchiveBotDialog(injectArchiveBotDialog(injectArchiveBotDialog(res, settingsBotID), storyBotID), archiveBotID)
+			res = injectArchiveBotDialog(injectArchiveBotDialog(injectArchiveBotDialog(injectArchiveBotDialog(res, aiBotID), settingsBotID), storyBotID), archiveBotID)
 		}
 		if l := w.clientLayer(r.Session.AuthKey.ID); l > 0 && l < 237 {
 			return s.SendResult(r, legacyDialogs{res})
@@ -299,6 +299,13 @@ func (w *wsArchiveRPC) OnMessage(s *tgtest.Server, r *tgtest.Request) (err error
 			return tgerr.New(400, "BAD_REQUEST")
 		}
 		if p, ok := q.Peer.(*tg.InputPeerUser); ok && localBot(p.UserID) {
+			if p.UserID == aiBotID {
+				hist, err := a.aiBotHistory(q)
+				if err != nil {
+					return err
+				}
+				return s.SendResult(r, hist)
+			}
 			return s.SendResult(r, &tg.MessagesMessages{
 				Messages: []tg.MessageClass{archiveBotMessage(p.UserID)},
 				Users:    []tg.UserClass{archiveBotUser(p.UserID)},
@@ -610,6 +617,66 @@ func (w *wsArchiveRPC) OnMessage(s *tgtest.Server, r *tgtest.Request) (err error
 		target := a.peerKey(q.Peer)
 		if _, ok := q.Peer.(*tg.InputPeerSelf); ok {
 			target = selfKey
+		}
+		if target == fmt.Sprintf("u%d", aiBotID) {
+			text := strings.TrimSpace(q.Message)
+			if text == "" {
+				return tgerr.New(400, "MESSAGE_EMPTY")
+			}
+			msgID, wireMsg, err := a.appendAIBotMessage(true, text, q.Entities)
+			if err != nil {
+				return tgerr.New(500, "SAVE_FAILED")
+			}
+			sess.mu.Lock()
+			sess.pts++
+			userPts := sess.pts
+			curSeq := max(1, sess.seq)
+			tgSess := sess.updatesSess
+			hasUpd := sess.hasUpdates
+			fallbackSess := sess.tgSess
+			hasFallback := sess.hasSess
+			sess.mu.Unlock()
+			go func() {
+				ctx, cancel := context.WithTimeout(context.Background(), 100*time.Second)
+				defer cancel()
+				replyText, replyEntities := a.answerWithAI(ctx, text)
+				_, replyMsg, err := a.appendAIBotMessage(false, replyText, replyEntities)
+				if err != nil {
+					log.Printf("aiBot reply save failed: %v", err)
+					return
+				}
+				sess.mu.Lock()
+				sess.pts++
+				botPts := sess.pts
+				sess.seq++
+				botSeq := sess.seq
+				sess.mu.Unlock()
+				sendTo := tgSess
+				if !hasUpd {
+					if !hasFallback {
+						return
+					}
+					sendTo = fallbackSess
+				}
+				upd := &tg.Updates{
+					Updates: []tg.UpdateClass{&tg.UpdateNewMessage{Message: replyMsg, Pts: botPts, PtsCount: 1}},
+					Users:   []tg.UserClass{archiveBotUser(aiBotID)},
+					Date:    int(time.Now().Unix()),
+					Seq:     botSeq,
+				}
+				if err := s.Send(ctx, sendTo, tgtest.MessageFromServer, upd); err != nil && hasUpd && hasFallback && fallbackSess.ID != sendTo.ID {
+					_ = s.Send(ctx, fallbackSess, tgtest.MessageFromServer, upd)
+				}
+			}()
+			return s.SendResult(r, &tg.Updates{
+				Updates: []tg.UpdateClass{
+					&tg.UpdateMessageID{ID: msgID, RandomID: q.RandomID},
+					&tg.UpdateNewMessage{Message: wireMsg, Pts: userPts, PtsCount: 1},
+				},
+				Users: []tg.UserClass{archiveBotUser(aiBotID), a.user(a.self)},
+				Date:  now,
+				Seq:   curSeq,
+			})
 		}
 		if target != selfKey {
 			return s.SendResult(r, &tg.Updates{Date: now, Seq: 1})

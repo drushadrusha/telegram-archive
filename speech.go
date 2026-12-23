@@ -26,6 +26,47 @@ func whisperEnabled() bool {
 	return whisperEndpoint() != ""
 }
 
+func autoTranscribeEnabled() bool {
+	return get("auto_transcribe") == "1"
+}
+
+func speechStats() M {
+	done := int(number(val(`select count(*) from transcripts where state='done'`)))
+	queued := int(number(val(`select count(*) from transcripts where state='queued'`)))
+	failed := int(number(val(`select count(*) from transcripts where state='failed'`)))
+	pending := int(number(val(`select count(distinct f.hash) from files f
+join refs r on r.key=f.key
+join chats c on c.id=r.chat and c.archived=1
+where f.kind in ('Voice','Video messages') and f.hash is not null and length(f.hash)=64
+  and not exists(select 1 from transcripts t where t.hash=f.hash and t.state in ('done','queued'))`)))
+	return M{
+		"done":    done,
+		"queued":  queued,
+		"failed":  failed,
+		"pending": pending,
+	}
+}
+
+func enqueueAllUntranscribed() int {
+	res, err := db.Exec(`insert into transcripts(hash,state)
+select distinct f.hash,'queued' from files f
+join refs r on r.key=f.key
+join chats c on c.id=r.chat and c.archived=1
+where f.kind in ('Voice','Video messages') and f.hash is not null and length(f.hash)=64
+on conflict(hash) do update set state='queued' where state='failed'`)
+	if err != nil {
+		return 0
+	}
+	n, _ := res.RowsAffected()
+	if whisperEnabled() {
+		select {
+		case speechWake <- struct{}{}:
+		default:
+		}
+	}
+	return int(n)
+}
+
 const speechSchema = `BEGIN;
 CREATE TABLE transcripts(hash TEXT PRIMARY KEY,state TEXT NOT NULL,text TEXT NOT NULL DEFAULT '');
 CREATE VIRTUAL TABLE speech_search USING fts5(text,content='transcripts',content_rowid='rowid');
