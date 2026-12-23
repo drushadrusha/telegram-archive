@@ -286,8 +286,13 @@ func (w *wsArchiveRPC) OnMessage(s *tgtest.Server, r *tgtest.Request) (err error
 			e = err
 			break
 		}
-		if q.FolderID == 0 && q.OffsetID == 0 && q.OffsetDate == 0 {
-			res = injectArchiveBotDialog(injectArchiveBotDialog(injectArchiveBotDialog(injectArchiveBotDialog(res, aiBotID), settingsBotID), storyBotID), archiveBotID)
+		if (q.FolderID == 0 || q.FolderID == 1) && q.OffsetID == 0 && q.OffsetDate == 0 {
+			for _, botID := range []int64{aiBotID, settingsBotID, storyBotID, archiveBotID} {
+				bf, bp, _ := a.botDialogState(botID)
+				if bf == q.FolderID {
+					res = injectArchiveBotDialog(res, botID, bf, bp > 0)
+				}
+			}
 		}
 		if l := w.clientLayer(r.Session.AuthKey.ID); l > 0 && l < 237 {
 			return s.SendResult(r, legacyDialogs{res})

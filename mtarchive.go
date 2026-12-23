@@ -271,12 +271,17 @@ func (a *archiveRPC) peerDialogs(q tg.MessagesGetPeerDialogsRequest, state tg.Up
 			if _, err := fmt.Sscan(key[1:], &uid); err == nil && localBot(uid) {
 				botUser := archiveBotUser(uid)
 				msg := archiveBotMessage(uid)
+				folder, pinned, _ := a.botDialogState(uid)
 				entities.users = append(entities.users, botUser)
-				res.Dialogs = append(res.Dialogs, &tg.Dialog{
+				dlg := &tg.Dialog{
 					Peer:       &tg.PeerUser{UserID: uid},
-					Pinned:     true,
+					Pinned:     pinned > 0,
 					TopMessage: msg.GetID(),
-				})
+				}
+				if folder != 0 {
+					dlg.SetFolderID(folder)
+				}
+				res.Dialogs = append(res.Dialogs, dlg)
 				res.Messages = append(res.Messages, msg)
 				continue
 			}
@@ -315,15 +320,18 @@ func (a *archiveRPC) peerDialogs(q tg.MessagesGetPeerDialogsRequest, state tg.Up
 	return res, nil
 }
 
+func (a *archiveRPC) botDialogState(id int64) (folder, pinned int, hasRow bool) {
+	key := fmt.Sprintf("u%d", id)
+	if err := a.archive.QueryRow(`select folder, pinned from dialog_state where chat=?`, key).Scan(&folder, &pinned); err == nil {
+		return folder, pinned, true
+	}
+	// Default for built-in bots: visible in main folder and pinned at top.
+	return 0, 1, false
+}
+
 func (a *archiveRPC) setDialogFolder(key string, folder int) error {
 	if key == "" || (folder != 0 && folder != 1) {
 		return nil
-	}
-	if strings.HasPrefix(key, "u") {
-		var uid int64
-		if _, err := fmt.Sscan(key[1:], &uid); err == nil && localBot(uid) {
-			return nil
-		}
 	}
 	wdb, closeDB, err := a.writableDB()
 	if err != nil {
@@ -352,7 +360,10 @@ func (a *archiveRPC) setDialogPinned(key string, pinned bool) error {
 	}
 	defer closeDB()
 	if !pinned {
-		if _, err := wdb.Exec(`insert into dialog_state(chat,folder,pinned) values(?,0,0) on conflict(chat) do update set pinned=0`, key); err != nil {
+		// Preserve existing folder when unpinning (important for archived bots/chats).
+		var folder int
+		_ = wdb.QueryRow(`select coalesce(folder,0) from dialog_state where chat=?`, key).Scan(&folder)
+		if _, err := wdb.Exec(`insert into dialog_state(chat,folder,pinned) values(?,?,0) on conflict(chat) do update set pinned=0`, key, folder); err != nil {
 			return err
 		}
 	} else {
@@ -447,6 +458,25 @@ func (a *archiveRPC) pinnedDialogs(folder int, state tg.UpdatesState) (*tg.Messa
 	}
 	res.Users = entities.users
 	res.Chats = entities.chats
+	for _, botID := range []int64{aiBotID, settingsBotID, storyBotID, archiveBotID} {
+		bf, bp, _ := a.botDialogState(botID)
+		if bf != folder || bp <= 0 {
+			continue
+		}
+		botUser := archiveBotUser(botID)
+		msg := archiveBotMessage(botID)
+		dlg := &tg.Dialog{
+			Peer:       &tg.PeerUser{UserID: botID},
+			Pinned:     true,
+			TopMessage: msg.GetID(),
+		}
+		if bf != 0 {
+			dlg.SetFolderID(bf)
+		}
+		res.Dialogs = append([]tg.DialogClass{dlg}, res.Dialogs...)
+		res.Messages = append([]tg.MessageClass{msg}, res.Messages...)
+		res.Users = append([]tg.UserClass{botUser}, res.Users...)
+	}
 	return res, nil
 }
 func (a *archiveRPC) history(q tg.MessagesGetHistoryRequest) (bin.Encoder, error) {

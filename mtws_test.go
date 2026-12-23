@@ -280,6 +280,27 @@ func TestArchiveWebSocketMTProto(t *testing.T) {
 		if stats := speechStats(); stats["done"] == nil {
 			t.Fatalf("unexpected speechStats: %#v", stats)
 		}
+		// Verify built-in bots can be unpinned and archived.
+		if _, err := api.MessagesToggleDialogPin(ctx, &tg.MessagesToggleDialogPinRequest{
+			Peer:   &tg.InputDialogPeer{Peer: &tg.InputPeerUser{UserID: storyBotID}},
+			Pinned: false,
+		}); err != nil {
+			t.Fatalf("unpin story bot: %v", err)
+		}
+		if _, err := api.FoldersEditPeerFolders(ctx, []tg.InputFolderPeer{
+			{Peer: &tg.InputPeerUser{UserID: storyBotID}, FolderID: 1},
+		}); err != nil {
+			t.Fatalf("archive story bot: %v", err)
+		}
+		botPD, err := api.MessagesGetPeerDialogs(ctx, []tg.InputDialogPeerClass{
+			&tg.InputDialogPeer{Peer: &tg.InputPeerUser{UserID: storyBotID}},
+		})
+		if err != nil || len(botPD.Dialogs) != 1 {
+			t.Fatalf("story bot peerDialogs: %#v err=%v", botPD, err)
+		}
+		if dlg := botPD.Dialogs[0].(*tg.Dialog); dlg.Pinned || dlg.FolderID != 1 {
+			t.Fatalf("expected story bot unpinned and in folder 1, got %#v", dlg)
+		}
 		t.Log("Archive AI bot ok")
 		runCancel()
 		return nil

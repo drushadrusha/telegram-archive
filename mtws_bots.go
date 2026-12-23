@@ -203,28 +203,37 @@ func archiveBotFullUser(id int64) *tg.UsersUserFull {
 	}
 }
 
-func injectArchiveBotDialog(res bin.Encoder, id int64) bin.Encoder {
+func injectArchiveBotDialog(res bin.Encoder, id int64, folder int, pinned bool) bin.Encoder {
 	bot := archiveBotUser(id)
 	msg := archiveBotMessage(id)
 	dlg := &tg.Dialog{
-		Pinned:     true,
+		Pinned:     pinned,
 		Peer:       &tg.PeerUser{UserID: id},
 		TopMessage: msg.ID,
 		NotifySettings: tg.PeerNotifySettings{
 			MuteUntil: 2147483647,
 		},
 	}
+	if folder != 0 {
+		dlg.SetFolderID(folder)
+	}
+	addDialog := func(list []tg.DialogClass) []tg.DialogClass {
+		if pinned {
+			return append([]tg.DialogClass{dlg}, list...)
+		}
+		return append(list, dlg)
+	}
 	switch v := res.(type) {
 	case *tg.MessagesDialogs:
 		cp := *v
-		cp.Dialogs = append([]tg.DialogClass{dlg}, v.Dialogs...)
+		cp.Dialogs = addDialog(v.Dialogs)
 		cp.Messages = append([]tg.MessageClass{msg}, v.Messages...)
 		cp.Users = append([]tg.UserClass{bot}, v.Users...)
 		return &cp
 	case *tg.MessagesDialogsSlice:
 		cp := *v
 		cp.Count++
-		cp.Dialogs = append([]tg.DialogClass{dlg}, v.Dialogs...)
+		cp.Dialogs = addDialog(v.Dialogs)
 		cp.Messages = append([]tg.MessageClass{msg}, v.Messages...)
 		cp.Users = append([]tg.UserClass{bot}, v.Users...)
 		return &cp
