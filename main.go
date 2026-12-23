@@ -470,6 +470,7 @@ func initDB() {
 	}
 	run(`CREATE TABLE IF NOT EXISTS stories(id INTEGER PRIMARY KEY,date INTEGER,caption TEXT,key TEXT,kind TEXT,raw BLOB);`)
 	run(`CREATE TABLE IF NOT EXISTS dialog_filters(id INTEGER PRIMARY KEY,position INTEGER NOT NULL,raw BLOB NOT NULL);`)
+	run(`CREATE TABLE IF NOT EXISTS dialog_state(chat TEXT PRIMARY KEY,folder INTEGER NOT NULL DEFAULT 0,pinned INTEGER NOT NULL DEFAULT 0);`)
 	run(`CREATE INDEX IF NOT EXISTS roster_peer ON roster(peer);`)
 	run(`CREATE INDEX IF NOT EXISTS chats_archived_id ON chats(archived,id);`)
 	run(`CREATE INDEX IF NOT EXISTS files_kind_hash ON files(kind,hash);`)

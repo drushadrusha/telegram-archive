@@ -410,11 +410,75 @@ func (w *wsArchiveRPC) OnMessage(s *tgtest.Server, r *tgtest.Request) (err error
 	case tg.StoriesGetAlbumsRequestTypeID:
 		result = &tg.StoriesAlbums{}
 	case tg.MessagesGetPinnedDialogsRequestTypeID:
-		pd := &tg.MessagesPeerDialogs{State: tg.UpdatesState{Date: now, Pts: 1, Qts: 1, Seq: 1}}
+		var q tg.MessagesGetPinnedDialogsRequest
+		_ = q.Decode(r.Buf)
+		sess.mu.Lock()
+		pts, seq := max(1, sess.pts), max(1, sess.seq)
+		sess.mu.Unlock()
+		pd, err := a.pinnedDialogs(q.FolderID, tg.UpdatesState{Date: now, Pts: pts, Qts: 1, Seq: seq})
+		if err != nil {
+			e = err
+			break
+		}
 		if l := w.clientLayer(r.Session.AuthKey.ID); l > 0 && l < 237 {
 			return s.SendResult(r, legacyPeerDialogs{pd})
 		}
 		result = pd
+	case tg.MessagesToggleDialogPinRequestTypeID:
+		var q tg.MessagesToggleDialogPinRequest
+		if q.Decode(r.Buf) != nil {
+			return tgerr.New(400, "BAD_REQUEST")
+		}
+		if dp, ok := q.Peer.(*tg.InputDialogPeer); ok {
+			if err := a.setDialogPinned(a.peerKey(dp.Peer), q.Pinned); err != nil {
+				e = err
+				break
+			}
+		}
+		return s.SendBool(r, true)
+	case tg.MessagesReorderPinnedDialogsRequestTypeID:
+		var q tg.MessagesReorderPinnedDialogsRequest
+		if q.Decode(r.Buf) != nil {
+			return tgerr.New(400, "BAD_REQUEST")
+		}
+		if err := a.reorderPinned(q.FolderID, q.Order); err != nil {
+			e = err
+			break
+		}
+		return s.SendBool(r, true)
+	case tg.FoldersEditPeerFoldersRequestTypeID:
+		var q tg.FoldersEditPeerFoldersRequest
+		if q.Decode(r.Buf) != nil {
+			return tgerr.New(400, "BAD_REQUEST")
+		}
+		var updated []tg.FolderPeer
+		for _, fp := range q.FolderPeers {
+			key := a.peerKey(fp.Peer)
+			if err := a.setDialogFolder(key, fp.FolderID); err != nil {
+				e = err
+				break
+			}
+			if key != "" {
+				updated = append(updated, tg.FolderPeer{
+					Peer:     wirePeer(key),
+					FolderID: fp.FolderID,
+				})
+			}
+		}
+		if e != nil {
+			break
+		}
+		sess.mu.Lock()
+		sess.pts++
+		pts := sess.pts
+		sess.seq++
+		seq := sess.seq
+		sess.mu.Unlock()
+		result = &tg.Updates{
+			Updates: []tg.UpdateClass{&tg.UpdateFolderPeers{FolderPeers: updated, Pts: pts, PtsCount: 1}},
+			Date:    now,
+			Seq:     seq,
+		}
 	case tg.MessagesGetPeerDialogsRequestTypeID:
 		var q tg.MessagesGetPeerDialogsRequest
 		if q.Decode(r.Buf) != nil {

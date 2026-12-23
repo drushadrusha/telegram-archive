@@ -264,6 +264,7 @@ func (a *archiveRPC) deleteArchivedDialog(key string) error {
 		"delete from refs where chat=?",
 		"delete from roster where chat=?",
 		"delete from roster_state where chat=?",
+		"delete from dialog_state where chat=?",
 	} {
 		if _, err := tx.Exec(stmt, key); err != nil {
 			return err

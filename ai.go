@@ -247,7 +247,7 @@ func callOpenAICompatibleLLM(ctx context.Context, question string, hits []ragHit
 			ctxBuf.WriteString(truncateRunes(h.Text, 400) + "\n")
 		}
 		if h.Transcript != "" {
-			ctxBuf.WriteString("[Голосовое/видео расшифровка]: " + truncateRunes(h.Transcript, 400) + "\n")
+			ctxBuf.WriteString("[Voice/video transcript]: " + truncateRunes(h.Transcript, 400) + "\n")
 		}
 		ctxBuf.WriteString("\n")
 	}
@@ -316,7 +316,7 @@ func utf16Len(s string) int {
 func (a *archiveRPC) answerWithAI(ctx context.Context, question string) (string, []tg.MessageEntityClass) {
 	hits := a.smartArchiveSearch(question, 10)
 	if len(hits) == 0 {
-		return "По твоему запросу ничего не нашлось в архиве и расшифровках Whisper. Попробуй другие ключевые слова.", nil
+		return "Nothing matched your query in archived messages or Whisper transcripts. Try different keywords.", nil
 	}
 
 	var b strings.Builder
@@ -340,9 +340,9 @@ func (a *archiveRPC) answerWithAI(ctx context.Context, question string) (string,
 
 	if llmEndpoint() != "" {
 		if ans, err := callOpenAICompatibleLLM(ctx, question, hits); err == nil {
-			addText(ans + "\n\nИсточники:\n")
+			addText(ans + "\n\nSources:\n")
 			for i, h := range hits {
-				dateStr := time.Unix(int64(h.Date), 0).Format("02.01.2006")
+				dateStr := time.Unix(int64(h.Date), 0).Format("2006-01-02")
 				addText(fmt.Sprintf("%d. ", i+1))
 				addLink(fmt.Sprintf("%s · %s", h.ChatTitle, dateStr), h.URL)
 				if h.Transcript != "" {
@@ -352,14 +352,14 @@ func (a *archiveRPC) answerWithAI(ctx context.Context, question string) (string,
 			}
 			return strings.TrimRight(b.String(), "\n"), entities
 		} else {
-			addText(fmt.Sprintf("LLM недоступен (%v). Показываю найденные сообщения:\n\n", err))
+			addText(fmt.Sprintf("LLM unavailable (%v). Showing matching messages:\n\n", err))
 		}
 	} else {
-		addText("Найденные сообщения по архиву (для AI-ответов укажи LLM API URL в Settings):\n\n")
+		addText("Matching messages from your archive (configure an LLM API URL in Settings for AI answers):\n\n")
 	}
 
 	for i, h := range hits {
-		dateStr := time.Unix(int64(h.Date), 0).Format("02.01.2006 15:04")
+		dateStr := time.Unix(int64(h.Date), 0).Format("2006-01-02 15:04")
 		addText(fmt.Sprintf("%d. ", i+1))
 		addLink(fmt.Sprintf("%s · %s", h.ChatTitle, dateStr), h.URL)
 		addText("\n")
@@ -368,7 +368,7 @@ func (a *archiveRPC) answerWithAI(ctx context.Context, question string) (string,
 			snippet = "🎙 " + h.Transcript
 		}
 		if snippet == "" {
-			snippet = "(медиа/без текста)"
+			snippet = "(media / no text)"
 		}
 		addText("   " + truncateRunes(snippet, 160) + "\n")
 	}

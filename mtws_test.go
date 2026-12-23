@@ -219,6 +219,33 @@ func TestArchiveWebSocketMTProto(t *testing.T) {
 			t.Fatalf("messages.getPeerDialogs returned unexpected result: %#v err=%v", pd, err)
 		}
 		t.Log("MessagesGetPeerDialogs ok")
+		// Verify pin and archive folder persistence before deleting g11.
+		if _, err := api.MessagesToggleDialogPin(ctx, &tg.MessagesToggleDialogPinRequest{
+			Peer:   &tg.InputDialogPeer{Peer: &tg.InputPeerChat{ChatID: 11}},
+			Pinned: true,
+		}); err != nil {
+			t.Fatalf("toggleDialogPin: %v", err)
+		}
+		if _, err := api.FoldersEditPeerFolders(ctx, []tg.InputFolderPeer{
+			{Peer: &tg.InputPeerChat{ChatID: 11}, FolderID: 1},
+		}); err != nil {
+			t.Fatalf("folders.editPeerFolders(1): %v", err)
+		}
+		if n := val("select folder from dialog_state where chat='g11'"); n != "1" {
+			t.Fatalf("expected g11 in folder 1, got %q", n)
+		}
+		pdFolder, err := api.MessagesGetDialogs(ctx, &tg.MessagesGetDialogsRequest{
+			FolderID:   1,
+			OffsetPeer: &tg.InputPeerEmpty{},
+			Limit:      20,
+		})
+		if err != nil {
+			t.Fatalf("getDialogs(folder=1): %v", err)
+		}
+		if df, ok := pdFolder.AsModified(); !ok || len(df.GetDialogs()) != 1 {
+			t.Fatalf("expected 1 archived dialog in folder 1, got %#v", pdFolder)
+		}
+		t.Log("Pin and Archive folders ok")
 		// Deleting a dialog removes it from archive and peerDialogs.
 		if _, err := api.MessagesDeleteHistory(ctx, &tg.MessagesDeleteHistoryRequest{
 			Peer: &tg.InputPeerChat{ChatID: 11},

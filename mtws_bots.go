@@ -142,7 +142,7 @@ func archiveBotMeta(id int64) (msgID int, about, description, message, button st
 		return aiBotMsgID,
 			"AI assistant searching your Telegram archive and Whisper transcripts",
 			"Ask any question about your archived chats, voice messages, and video notes. Powered by SQLite FTS5 + Whisper + optional OpenAI-compatible LLM (Ollama, OpenAI, LM Studio).",
-			"Привет! Я ищу по твоему архиву сообщений и расшифровкам Whisper.\n\nНапиши любой вопрос — например: «когда договаривались про машину?» или «найди ссылку на бар». Для AI-ответов можно подключить Ollama / OpenAI-compatible endpoint в Settings.",
+			"Hi! I search your archived Telegram messages and Whisper transcripts.\n\nAsk me anything — for example: \"when did we talk about the car?\" or \"find that bar link\". You can also connect an Ollama / OpenAI-compatible endpoint in Settings for AI answers.",
 			""
 	}
 	return archiveBotMsgID,

@@ -188,21 +188,29 @@ func (e *wireEntities) add(a *archiveRPC, key, title, kind string) {
 func (a *archiveRPC) dialogs(q tg.MessagesGetDialogsRequest) (bin.Encoder, error) {
 	var res tg.MessagesDialogsSlice
 	var entities wireEntities
-	err := a.archive.QueryRow("select count(*) from chats where archived=1").Scan(&res.Count)
+	folder := q.FolderID
+	err := a.archive.QueryRow(`select count(*) from chats c left join dialog_state ds on ds.chat=c.id where c.archived=1 and coalesce(ds.folder,0)=?`, folder).Scan(&res.Count)
 	if err != nil {
 		return nil, err
 	}
 	rows, err := a.archive.Query(`with last as (
- select c.id,c.title,c.kind,(select id from messages where chat=c.id order by id desc limit 1) top from chats c where c.archived=1)
- select l.id,l.title,l.kind,coalesce(m.id,0),coalesce(m.body,''),m.raw from last l left join messages m on m.chat=l.id and m.id=l.top
- where ((?1=0 and ?2='') or coalesce(m.date,0)<?1 or (coalesce(m.date,0)=?1 and l.id>?2))
- order by coalesce(m.date,0) desc,l.id limit ?3`, q.OffsetDate, a.peerKey(q.OffsetPeer), max(1, min(100, q.Limit)))
+ select c.id,c.title,c.kind,coalesce(ds.folder,0) folder,coalesce(ds.pinned,0) pinned,
+        (select id from messages where chat=c.id order by id desc limit 1) top
+ from chats c
+ left join dialog_state ds on ds.chat=c.id
+ where c.archived=1 and coalesce(ds.folder,0)=?4)
+ select l.id,l.title,l.kind,l.folder,l.pinned,coalesce(m.id,0),coalesce(m.body,''),m.raw
+ from last l left join messages m on m.chat=l.id and m.id=l.top
+ where ((?1=0 and ?2='') or l.pinned>0 or coalesce(m.date,0)<?1 or (coalesce(m.date,0)=?1 and l.id>?2))
+ order by case when l.pinned>0 then 0 else 1 end, l.pinned desc, coalesce(m.date,0) desc, l.id limit ?3`,
+		q.OffsetDate, a.peerKey(q.OffsetPeer), max(1, min(100, q.Limit)), folder)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	type item struct {
 		key, title, kind string
+		folder, pinned   int
 		top              int
 		body             string
 		raw              []byte
@@ -210,7 +218,7 @@ func (a *archiveRPC) dialogs(q tg.MessagesGetDialogsRequest) (bin.Encoder, error
 	var items []item
 	for rows.Next() {
 		var d item
-		if err := rows.Scan(&d.key, &d.title, &d.kind, &d.top, &d.body, &d.raw); err != nil {
+		if err := rows.Scan(&d.key, &d.title, &d.kind, &d.folder, &d.pinned, &d.top, &d.body, &d.raw); err != nil {
 			return nil, err
 		}
 		items = append(items, d)
@@ -220,7 +228,17 @@ func (a *archiveRPC) dialogs(q tg.MessagesGetDialogsRequest) (bin.Encoder, error
 	}
 	for _, d := range items {
 		entities.add(a, d.key, d.title, d.kind)
-		res.Dialogs = append(res.Dialogs, &tg.Dialog{Peer: wirePeer(d.key), TopMessage: d.top, ReadInboxMaxID: d.top, ReadOutboxMaxID: d.top})
+		dlg := &tg.Dialog{
+			Peer:            wirePeer(d.key),
+			TopMessage:      d.top,
+			ReadInboxMaxID:  d.top,
+			ReadOutboxMaxID: d.top,
+			Pinned:          d.pinned > 0,
+		}
+		if d.folder != 0 {
+			dlg.SetFolderID(d.folder)
+		}
+		res.Dialogs = append(res.Dialogs, dlg)
 		if d.top != 0 {
 			var m Message
 			if json.Unmarshal([]byte(d.body), &m) != nil {
@@ -255,8 +273,8 @@ func (a *archiveRPC) peerDialogs(q tg.MessagesGetPeerDialogsRequest, state tg.Up
 				msg := archiveBotMessage(uid)
 				entities.users = append(entities.users, botUser)
 				res.Dialogs = append(res.Dialogs, &tg.Dialog{
-					Peer:   &tg.PeerUser{UserID: uid},
-					Pinned: true,
+					Peer:       &tg.PeerUser{UserID: uid},
+					Pinned:     true,
 					TopMessage: msg.GetID(),
 				})
 				res.Messages = append(res.Messages, msg)
@@ -264,7 +282,8 @@ func (a *archiveRPC) peerDialogs(q tg.MessagesGetPeerDialogsRequest, state tg.Up
 			}
 		}
 		var title, kind string
-		if a.archive.QueryRow("select title,kind from chats where id=? and archived=1", key).Scan(&title, &kind) != nil {
+		var folder, pinned int
+		if a.archive.QueryRow("select c.title,c.kind,coalesce(ds.folder,0),coalesce(ds.pinned,0) from chats c left join dialog_state ds on ds.chat=c.id where c.id=? and c.archived=1", key).Scan(&title, &kind, &folder, &pinned) != nil {
 			continue
 		}
 		var top int
@@ -272,12 +291,152 @@ func (a *archiveRPC) peerDialogs(q tg.MessagesGetPeerDialogsRequest, state tg.Up
 		var raw []byte
 		_ = a.archive.QueryRow("select id,coalesce(body,''),raw from messages where chat=? order by id desc limit 1", key).Scan(&top, &body, &raw)
 		entities.add(a, key, title, kind)
-		res.Dialogs = append(res.Dialogs, &tg.Dialog{
+		dlg := &tg.Dialog{
 			Peer:            wirePeer(key),
 			TopMessage:      top,
 			ReadInboxMaxID:  top,
 			ReadOutboxMaxID: top,
-		})
+			Pinned:          pinned > 0,
+		}
+		if folder != 0 {
+			dlg.SetFolderID(folder)
+		}
+		res.Dialogs = append(res.Dialogs, dlg)
+		if top != 0 {
+			var m Message
+			if json.Unmarshal([]byte(body), &m) == nil {
+				entities.add(a, m.Sender, m.Author, "")
+				res.Messages = append(res.Messages, a.wireMessage(key, m, raw))
+			}
+		}
+	}
+	res.Users = entities.users
+	res.Chats = entities.chats
+	return res, nil
+}
+
+func (a *archiveRPC) setDialogFolder(key string, folder int) error {
+	if key == "" || (folder != 0 && folder != 1) {
+		return nil
+	}
+	if strings.HasPrefix(key, "u") {
+		var uid int64
+		if _, err := fmt.Sscan(key[1:], &uid); err == nil && localBot(uid) {
+			return nil
+		}
+	}
+	wdb, closeDB, err := a.writableDB()
+	if err != nil {
+		return err
+	}
+	defer closeDB()
+	if folder == 1 {
+		_, err = wdb.Exec(`insert into dialog_state(chat,folder,pinned) values(?,1,0) on conflict(chat) do update set folder=1,pinned=0`, key)
+	} else {
+		_, err = wdb.Exec(`insert into dialog_state(chat,folder,pinned) values(?,0,0) on conflict(chat) do update set folder=0`, key)
+	}
+	if err != nil {
+		return err
+	}
+	archiveDataVersion.Add(1)
+	return nil
+}
+
+func (a *archiveRPC) setDialogPinned(key string, pinned bool) error {
+	if key == "" {
+		return nil
+	}
+	wdb, closeDB, err := a.writableDB()
+	if err != nil {
+		return err
+	}
+	defer closeDB()
+	if !pinned {
+		if _, err := wdb.Exec(`insert into dialog_state(chat,folder,pinned) values(?,0,0) on conflict(chat) do update set pinned=0`, key); err != nil {
+			return err
+		}
+	} else {
+		var folder int
+		_ = wdb.QueryRow(`select coalesce(folder,0) from dialog_state where chat=?`, key).Scan(&folder)
+		var maxPin int
+		_ = wdb.QueryRow(`select coalesce(max(pinned),0) from dialog_state where folder=?`, folder).Scan(&maxPin)
+		if _, err := wdb.Exec(`insert into dialog_state(chat,folder,pinned) values(?,?,?) on conflict(chat) do update set pinned=excluded.pinned`, key, folder, maxPin+1); err != nil {
+			return err
+		}
+	}
+	archiveDataVersion.Add(1)
+	return nil
+}
+
+func (a *archiveRPC) reorderPinned(folder int, order []tg.InputDialogPeerClass) error {
+	wdb, closeDB, err := a.writableDB()
+	if err != nil {
+		return err
+	}
+	defer closeDB()
+	tx, err := wdb.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	_, _ = tx.Exec(`update dialog_state set pinned=0 where folder=?`, folder)
+	pin := len(order)
+	for _, item := range order {
+		dp, ok := item.(*tg.InputDialogPeer)
+		if !ok {
+			continue
+		}
+		key := a.peerKey(dp.Peer)
+		if key == "" {
+			continue
+		}
+		if _, err := tx.Exec(`insert into dialog_state(chat,folder,pinned) values(?,?,?) on conflict(chat) do update set folder=excluded.folder,pinned=excluded.pinned`, key, folder, pin); err != nil {
+			return err
+		}
+		pin--
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	archiveDataVersion.Add(1)
+	return nil
+}
+
+func (a *archiveRPC) pinnedDialogs(folder int, state tg.UpdatesState) (*tg.MessagesPeerDialogs, error) {
+	res := &tg.MessagesPeerDialogs{State: state}
+	var entities wireEntities
+	rows, err := a.archive.Query(`with last as (
+ select c.id,c.title,c.kind,coalesce(ds.folder,0) folder,coalesce(ds.pinned,0) pinned,
+        (select id from messages where chat=c.id order by id desc limit 1) top
+ from chats c
+ join dialog_state ds on ds.chat=c.id
+ where c.archived=1 and ds.folder=? and ds.pinned>0)
+ select l.id,l.title,l.kind,l.folder,coalesce(m.id,0),coalesce(m.body,''),m.raw
+ from last l left join messages m on m.chat=l.id and m.id=l.top
+ order by l.pinned desc`, folder)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var key, title, kind, body string
+		var f, top int
+		var raw []byte
+		if rows.Scan(&key, &title, &kind, &f, &top, &body, &raw) != nil {
+			continue
+		}
+		entities.add(a, key, title, kind)
+		dlg := &tg.Dialog{
+			Peer:            wirePeer(key),
+			TopMessage:      top,
+			ReadInboxMaxID:  top,
+			ReadOutboxMaxID: top,
+			Pinned:          true,
+		}
+		if f != 0 {
+			dlg.SetFolderID(f)
+		}
+		res.Dialogs = append(res.Dialogs, dlg)
 		if top != 0 {
 			var m Message
 			if json.Unmarshal([]byte(body), &m) == nil {
