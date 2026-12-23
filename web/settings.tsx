@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { Settings as SettingsIcon, Check, Save, Sparkles, Mic } from "lucide-react";
+import { Settings as SettingsIcon, Check, Save, Sparkles, Mic, LockKeyhole } from "lucide-react";
 import { api } from "./api";
 import { Wallpaper, readWallpaper } from "./wallpaper";
 
@@ -20,6 +20,10 @@ type AppSettings = {
   llmEnv: string;
   llmModel: string;
   hasLlmApiKey: boolean;
+  basicAuthEnabled: boolean;
+  basicAuthUser: string;
+  hasBasicAuthPass: boolean;
+  basicAuthEnvLocked: boolean;
 };
 
 export function SettingsApp() {
@@ -34,6 +38,12 @@ export function SettingsApp() {
   const [llmApiKey, setLlmApiKey] = useState("");
   const [hasLlmApiKey, setHasLlmApiKey] = useState(false);
   const [keyDirty, setKeyDirty] = useState(false);
+  const [basicAuthEnabled, setBasicAuthEnabled] = useState(false);
+  const [basicAuthUser, setBasicAuthUser] = useState("");
+  const [basicAuthPass, setBasicAuthPass] = useState("");
+  const [hasBasicAuthPass, setHasBasicAuthPass] = useState(false);
+  const [basicAuthEnvLocked, setBasicAuthEnvLocked] = useState(false);
+  const [passDirty, setPassDirty] = useState(false);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [queueBusy, setQueueBusy] = useState(false);
@@ -53,6 +63,10 @@ export function SettingsApp() {
         setLlmEnv(res.llmEnv || "");
         setLlmModel(res.llmModel || "");
         setHasLlmApiKey(Boolean(res.hasLlmApiKey));
+        setBasicAuthEnabled(Boolean(res.basicAuthEnabled));
+        setBasicAuthUser(res.basicAuthUser || "");
+        setHasBasicAuthPass(Boolean(res.hasBasicAuthPass));
+        setBasicAuthEnvLocked(Boolean(res.basicAuthEnvLocked));
       })
       .catch((e) => setError((e as Error).message))
       .finally(() => setLoading(false));
@@ -71,11 +85,19 @@ export function SettingsApp() {
         llmUrl: llmUrl.trim(),
         llmModel: llmModel.trim(),
         llmApiKey: keyDirty ? llmApiKey.trim() : "__KEEP__",
+        basicAuthEnabled,
+        basicAuthUser: basicAuthUser.trim(),
+        basicAuthPass: passDirty ? basicAuthPass : "__KEEP__",
       });
       if (keyDirty) {
         setHasLlmApiKey(Boolean(llmApiKey.trim()));
         setKeyDirty(false);
         setLlmApiKey("");
+      }
+      if (passDirty) {
+        setHasBasicAuthPass(Boolean(basicAuthPass));
+        setPassDirty(false);
+        setBasicAuthPass("");
       }
       const fresh = await api<AppSettings>("settings/app");
       setStats(fresh.speechStats || null);
@@ -298,6 +320,88 @@ export function SettingsApp() {
                   Used for translating messages inside Telegram Web via{" "}
                   <code>messages.translateText</code>.
                 </small>
+
+                <div
+                  style={{
+                    marginTop: 18,
+                    paddingTop: 14,
+                    borderTop: "1px solid var(--edge)",
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: 8,
+                  }}
+                >
+                  <b
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: 6,
+                      fontSize: "0.95rem",
+                    }}
+                  >
+                    <LockKeyhole size={16} /> HTTP Basic Auth
+                  </b>
+                  <label
+                    style={{
+                      display: "flex",
+                      flexDirection: "row",
+                      alignItems: "center",
+                      gap: 10,
+                      cursor: basicAuthEnvLocked ? "not-allowed" : "pointer",
+                    }}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={basicAuthEnabled}
+                      disabled={basicAuthEnvLocked}
+                      onChange={(e) => {
+                        setBasicAuthEnabled(e.target.checked);
+                        setStatus("");
+                      }}
+                      style={{ width: 18, height: 18, margin: 0 }}
+                    />
+                    <span>Enable HTTP Basic Auth</span>
+                  </label>
+                  <label>
+                    Username
+                    <input
+                      type="text"
+                      name="basicAuthUser"
+                      placeholder="admin"
+                      value={basicAuthUser}
+                      disabled={basicAuthEnvLocked}
+                      onChange={(e) => {
+                        setBasicAuthUser(e.target.value);
+                        setStatus("");
+                      }}
+                      autoComplete="off"
+                      spellCheck={false}
+                    />
+                  </label>
+                  <label>
+                    Password
+                    <input
+                      type="password"
+                      name="basicAuthPass"
+                      placeholder={
+                        hasBasicAuthPass ? "•••••••• (saved)" : "Choose a password"
+                      }
+                      value={basicAuthPass}
+                      disabled={basicAuthEnvLocked}
+                      onChange={(e) => {
+                        setBasicAuthPass(e.target.value);
+                        setPassDirty(true);
+                        setStatus("");
+                      }}
+                      autoComplete="new-password"
+                    />
+                  </label>
+                  <small>
+                    {basicAuthEnvLocked
+                      ? "Managed via BASIC_AUTH_USER / BASIC_AUTH_PASS environment variables."
+                      : "Disabled by default. Stored hashed with Argon2id; Mini Apps receive a signed session token automatically."}
+                  </small>
+                </div>
 
                 {error && (
                   <p role="alert" className="error">

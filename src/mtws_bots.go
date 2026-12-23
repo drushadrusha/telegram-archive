@@ -168,7 +168,7 @@ func archiveBotMessage(id int64) *tg.Message {
 					{
 						Text: button,
 						Type: &tg.InlineButtonTypeWebView{
-							URL: botAppURL(id),
+							URL: signedBotAppURL(id),
 						},
 					},
 				},
@@ -188,7 +188,7 @@ func archiveBotFullUser(id int64) *tg.UsersUserFull {
 	if button != "" {
 		botInfo.MenuButton = &tg.BotMenuButton{
 			Text: button,
-			URL:  botAppURL(id),
+			URL:  signedBotAppURL(id),
 		}
 	}
 	return &tg.UsersUserFull{

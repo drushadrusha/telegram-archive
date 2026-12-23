@@ -129,8 +129,9 @@ func allowed(r *http.Request) bool {
 type Input struct {
 	MediaSelection
 	Value, Password, APIID, APIHash, Account, Chat, Key, WhisperURL, Translator, LLMURL, LLMModel, LLMAPIKey string
+	BasicAuthUser, BasicAuthPass                                                                            string
 	Chats                                                                                                   []string
-	Full, AutoTranscribe                                                                                    bool
+	Full, AutoTranscribe, BasicAuthEnabled                                                                  bool
 	ID                                                                                                      int64
 }
 
@@ -281,6 +282,10 @@ func handler(w http.ResponseWriter, r *http.Request) {
 			if b.AutoTranscribe {
 				enqueueAllUntranscribed()
 			}
+			saveBasicAuthSettings(b.BasicAuthEnabled, b.BasicAuthUser, b.BasicAuthPass)
+			if basicAuthEnabled() {
+				setMiniAppCookie(w, r, signMiniAppToken(time.Now()))
+			}
 			select {
 			case speechWake <- struct{}{}:
 			default:
@@ -341,16 +346,21 @@ func handler(w http.ResponseWriter, r *http.Request) {
 		case "/api/mtproto/epoch":
 			out = M{"bootId": currentBootID()}
 		case "/api/settings/app":
+			_, _, basicAuthEnv := basicAuthEnvOverride()
 			out = M{
-				"whisperUrl":     get("whisper_url"),
-				"whisperEnv":     strings.TrimSpace(os.Getenv("WHISPER_URL")),
-				"translator":     activeTranslator(),
-				"autoTranscribe": autoTranscribeEnabled(),
-				"speechStats":    speechStats(),
-				"llmUrl":         get("llm_url"),
-				"llmEnv":         strings.TrimSpace(os.Getenv("LLM_URL")),
-				"llmModel":       get("llm_model"),
-				"hasLlmApiKey":   llmAPIKey() != "",
+				"whisperUrl":         get("whisper_url"),
+				"whisperEnv":         strings.TrimSpace(os.Getenv("WHISPER_URL")),
+				"translator":         activeTranslator(),
+				"autoTranscribe":     autoTranscribeEnabled(),
+				"speechStats":        speechStats(),
+				"llmUrl":             get("llm_url"),
+				"llmEnv":             strings.TrimSpace(os.Getenv("LLM_URL")),
+				"llmModel":           get("llm_model"),
+				"hasLlmApiKey":       llmAPIKey() != "",
+				"basicAuthEnabled":   basicAuthEnabled(),
+				"basicAuthUser":      basicAuthUser(),
+				"hasBasicAuthPass":   len(get("basic_auth_hash")) == 128 || basicAuthEnv,
+				"basicAuthEnvLocked": basicAuthEnv,
 			}
 		case "/api/status":
 			out = status()
@@ -489,7 +499,7 @@ func main() {
 	initProfiles()
 	go speechWorker()
 	startTelegram()
-	api := http.HandlerFunc(handler)
+	api := requireBasicAuth(http.HandlerFunc(handler))
 	initWebKStatic()
 	log.Print("Local Archive listening on :8080")
 	check((&http.Server{Addr: ":8080", Handler: api, ReadHeaderTimeout: 10 * time.Second}).ListenAndServe())

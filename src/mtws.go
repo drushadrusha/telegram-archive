@@ -1295,7 +1295,7 @@ func (w *wsArchiveRPC) OnMessage(s *tgtest.Server, r *tgtest.Request) (err error
 		if q.Decode(r.Buf) != nil {
 			return tgerr.New(400, "BAD_REQUEST")
 		}
-		result = &tg.WebViewResultURL{Fullsize: true, URL: botAppURL(a.userID(q.Bot))}
+		result = &tg.WebViewResultURL{Fullsize: true, URL: signedBotAppURL(a.userID(q.Bot))}
 	case tg.MessagesRequestAppWebViewRequestTypeID:
 		var q tg.MessagesRequestAppWebViewRequest
 		if q.Decode(r.Buf) != nil {
@@ -1305,7 +1305,7 @@ func (w *wsArchiveRPC) OnMessage(s *tgtest.Server, r *tgtest.Request) (err error
 		if app, ok := q.App.(*tg.InputBotAppShortName); ok {
 			id = a.userID(app.BotID)
 		}
-		result = &tg.WebViewResultURL{Fullsize: true, URL: botAppURL(id)}
+		result = &tg.WebViewResultURL{Fullsize: true, URL: signedBotAppURL(id)}
 	case tg.UsersGetFullUserRequestTypeID:
 		var q tg.UsersGetFullUserRequest
 		if q.Decode(r.Buf) != nil {
