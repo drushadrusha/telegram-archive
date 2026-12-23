@@ -4,9 +4,88 @@ import (
 	"encoding/json"
 	"strings"
 
+	"github.com/gotd/td/bin"
 	"github.com/gotd/td/tg"
 	"github.com/gotd/td/tgerr"
 )
+
+const (
+	legacyGetForumTopicsRequestTypeID uint32 = 0x3ba47bff
+	legacyForumTopicsTypeID           uint32 = 0x367617d3
+)
+
+type legacyForumTopics struct {
+	v *tg.MessagesForumTopics
+}
+
+func (f legacyForumTopics) Encode(b *bin.Buffer) error {
+	b.PutID(legacyForumTopicsTypeID)
+	var flags uint32
+	if f.v.OrderByCreateDate {
+		flags |= 1 << 0
+	}
+	b.PutUint32(flags)
+	b.PutInt(f.v.Count)
+	b.PutVectorHeader(len(f.v.Topics))
+	for _, t := range f.v.Topics {
+		if err := t.Encode(b); err != nil {
+			return err
+		}
+	}
+	b.PutVectorHeader(len(f.v.Messages))
+	for _, m := range f.v.Messages {
+		if err := m.Encode(b); err != nil {
+			return err
+		}
+	}
+	b.PutVectorHeader(len(f.v.Chats))
+	for _, c := range f.v.Chats {
+		if err := c.Encode(b); err != nil {
+			return err
+		}
+	}
+	b.PutVectorHeader(len(f.v.Users))
+	for _, u := range f.v.Users {
+		if err := u.Encode(b); err != nil {
+			return err
+		}
+	}
+	b.PutInt(f.v.Pts)
+	return nil
+}
+
+func decodeLegacyGetForumTopics(b *bin.Buffer) (tg.MessagesGetForumTopicsRequest, error) {
+	var q tg.MessagesGetForumTopicsRequest
+	flags, err := b.Uint32()
+	if err != nil {
+		return q, err
+	}
+	peer, err := tg.DecodeInputPeer(b)
+	if err != nil {
+		return q, err
+	}
+	q.Peer = peer
+	if flags&(1<<0) != 0 {
+		s, err := b.String()
+		if err != nil {
+			return q, err
+		}
+		q.SetQ(s)
+	}
+	if q.OffsetDate, err = b.Int(); err != nil {
+		return q, err
+	}
+	if q.OffsetID, err = b.Int(); err != nil {
+		return q, err
+	}
+	if q.OffsetTopic, err = b.Int(); err != nil {
+		return q, err
+	}
+	if q.Limit, err = b.Int(); err != nil {
+		return q, err
+	}
+	return q, nil
+}
 
 func (a *archiveRPC) isForum(key string) bool {
 	if !strings.HasPrefix(key, "c") {

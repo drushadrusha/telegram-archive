@@ -298,18 +298,42 @@ func (w *wsArchiveRPC) OnMessage(s *tgtest.Server, r *tgtest.Request) (err error
 			return s.SendResult(r, legacyDialogs{res})
 		}
 		result = res
+	case legacyGetForumTopicsRequestTypeID:
+		q, err := decodeLegacyGetForumTopics(r.Buf)
+		if err != nil {
+			return tgerr.New(400, "BAD_REQUEST")
+		}
+		res, err := a.forumTopics(q)
+		if err != nil {
+			return err
+		}
+		return s.SendResult(r, legacyForumTopics{res})
 	case tg.MessagesGetForumTopicsRequestTypeID:
 		var q tg.MessagesGetForumTopicsRequest
 		if q.Decode(r.Buf) != nil {
 			return tgerr.New(400, "BAD_REQUEST")
 		}
-		result, e = a.forumTopics(q)
+		res, err := a.forumTopics(q)
+		if err != nil {
+			return err
+		}
+		if l := w.clientLayer(r.Session.AuthKey.ID); l > 0 && l < 237 {
+			return s.SendResult(r, legacyForumTopics{res})
+		}
+		result = res
 	case tg.MessagesGetForumTopicsByIDRequestTypeID:
 		var q tg.MessagesGetForumTopicsByIDRequest
 		if q.Decode(r.Buf) != nil {
 			return tgerr.New(400, "BAD_REQUEST")
 		}
-		result, e = a.forumTopicsByID(q)
+		res, err := a.forumTopicsByID(q)
+		if err != nil {
+			return err
+		}
+		if l := w.clientLayer(r.Session.AuthKey.ID); l > 0 && l < 237 {
+			return s.SendResult(r, legacyForumTopics{res})
+		}
+		result = res
 	case tg.MessagesGetHistoryRequestTypeID:
 		var q tg.MessagesGetHistoryRequest
 		if q.Decode(r.Buf) != nil {
