@@ -29,5 +29,5 @@ for entry in entries:
     for name in [entry["name"], *entry["short_names"]]:
         if name:
             aliases.setdefault(name.lower().replace("_", " "), set()).add(emoji)
-(root / "emoji-keywords.tsv").write_text("".join(
+(root / "src/emoji-keywords.tsv").write_text("".join(
     name + "\t" + " ".join(sorted(aliases[name])) + "\n" for name in sorted(aliases)))
