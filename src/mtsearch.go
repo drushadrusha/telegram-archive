@@ -83,8 +83,12 @@ func (a *archiveRPC) lookup(q messageLookup) (*tg.MessagesMessagesSlice, error) 
 		add("m.date<=?", q.maxDate)
 	}
 	if q.topic != 0 {
-		where += " and (json_extract(m.body,'$.Topic')=? or json_extract(m.body,'$.Reply')=? or m.id=?)"
-		args = append(args, q.topic, q.topic, q.topic)
+		if q.topic == 1 && q.chat != "" && a.isForum(q.chat) {
+			where += " and coalesce(json_extract(m.body,'$.Topic'),0) in (0,1)"
+		} else {
+			where += " and (json_extract(m.body,'$.Topic')=? or json_extract(m.body,'$.Reply')=? or m.id=?)"
+			args = append(args, q.topic, q.topic, q.topic)
+		}
 	}
 	if q.byID {
 		if q.chat == "" {
