@@ -1436,38 +1436,90 @@ audio {
   border-radius: 0;
 }
 .importerSearch {
-  margin-top: 8px;
+  margin: 10px 16px 8px;
   flex-shrink: 0;
+}
+.appHeader {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: auto;
+  min-height: 52px;
+  padding: 6px 12px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--edge);
+  flex-shrink: 0;
+}
+.appHeaderTitle {
+  margin: 0;
+  font-size: 1.05rem;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.appHeaderText {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  text-align: left;
+}
+.appHeaderText small {
+  font-size: 0.78rem;
+  line-height: 1.2;
+  color: var(--dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.appHeaderSpacer {
+  flex: 1;
+}
+.appIconBtn {
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border-radius: 50%;
+  color: var(--dim);
+  flex-shrink: 0;
+}
+.appIconBtn:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--ink);
 }
 .accountPage {
   display: flex;
   flex-direction: column;
-  padding: 36px 20px 24px;
+  padding: 0 16px 24px;
 }
-.accountHero {
-  text-align: center;
-  margin-bottom: 24px;
-}
-.accountHero h2 {
-  margin: 16px 0 6px;
-}
-.accountHero p {
-  margin: 0;
+.accountSubtitle {
+  margin: 14px 0 12px;
+  font-size: 0.875rem;
+  color: var(--dim);
 }
 .accountList {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  border-top: 1px solid var(--edge);
 }
 .accountItem {
   display: flex;
   align-items: center;
   gap: 12px;
   width: 100%;
-  padding: 12px;
-  border: 1px solid var(--edge);
-  border-radius: 14px;
-  background: var(--panel);
+  min-height: 64px;
+  padding: 10px 4px;
+  border: 0;
+  border-bottom: 1px solid var(--edge);
+  border-radius: 0;
+  background: transparent;
   color: var(--ink);
   text-align: left;
   font-weight: 400;
@@ -1496,6 +1548,8 @@ audio {
 }
 .accountActions .primary {
   margin-top: 0;
+  min-height: 46px;
+  border-radius: 10px;
 }
 
 .storyMedia {
@@ -1521,7 +1575,7 @@ audio {
 .storyTabs {
   display: flex;
   gap: 4px;
-  padding: 8px 12px 0;
+  padding: 4px 16px 0;
   border-bottom: 1px solid var(--edge);
   background: var(--panel);
 }
@@ -1531,11 +1585,12 @@ audio {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 9px 14px 11px;
+  min-height: 44px;
+  padding: 8px 14px 10px;
   border: none;
   background: transparent;
   color: var(--dim);
-  font-size: 0.92rem;
+  font-size: 0.9rem;
   font-weight: 600;
   cursor: pointer;
   border-radius: 10px 10px 0 0;
@@ -1580,7 +1635,8 @@ audio {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 8px 14px;
+  min-height: 44px;
+  padding: 4px 16px;
   border-bottom: 1px solid var(--edge);
   background: var(--panel);
   font-size: 0.84rem;
@@ -1597,7 +1653,8 @@ audio {
 }
 
 .storyTextBtn {
-  padding: 5px 10px;
+  min-height: 40px;
+  padding: 0 10px;
   border: none;
   border-radius: 8px;
   background: transparent;
@@ -1807,14 +1864,15 @@ audio {
 }
 
 .storyBottomBar {
-  padding: 10px 14px 12px;
+  padding: 10px 16px 12px;
   border-top: 1px solid var(--edge);
   background: var(--panel);
 }
 
 .storyArchiveBtn {
   width: 100%;
-  padding: 11px 16px;
+  min-height: 46px;
+  padding: 10px 16px;
   border: none;
   border-radius: 10px;
   background: var(--blue);
@@ -1822,11 +1880,11 @@ audio {
   font-size: 0.95rem;
   font-weight: 600;
   cursor: pointer;
-  transition: filter 0.15s ease;
+  transition: background 0.15s ease;
 }
 
 .storyArchiveBtn:hover:not(:disabled) {
-  filter: brightness(1.06);
+  background: var(--blue-hover);
 }
 
 .storyArchiveBtn:disabled {
@@ -1889,17 +1947,17 @@ audio {
   gap: 3px;
   padding: 2px 8px;
   border-radius: 999px;
-  background: rgba(46, 173, 94, 0.16);
-  color: #218848;
+  background: color-mix(in srgb, var(--ok) 15%, transparent);
+  color: var(--ok);
   font-size: 0.74rem;
   font-weight: 600;
 }
 
 .storyViewerClose {
-  width: 34px;
-  height: 34px;
+  width: 44px;
+  height: 44px;
   border: none;
-  border-radius: 10px;
+  border-radius: 50%;
   background: transparent;
   color: var(--dim);
   display: grid;

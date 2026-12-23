@@ -47,10 +47,7 @@ declare global {
 function postWebViewEvent(eventType: string, eventData: unknown = {}) {
   try {
     if (window.parent && window.parent !== window) {
-      window.parent.postMessage(
-        JSON.stringify({ eventType, eventData }),
-        "*",
-      );
+      window.parent.postMessage(JSON.stringify({ eventType, eventData }), "*");
     }
   } catch {
     // Ignore cross-origin frame restrictions outside Telegram Web.
@@ -66,6 +63,22 @@ function parseHexLuminance(hex?: string): number | null {
   const b = parseInt(clean.slice(4, 6), 16) / 255;
   if ([r, g, b].some((v) => Number.isNaN(v))) return null;
   return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+function readHashThemeParams(): TelegramThemeParams | undefined {
+  try {
+    const hash = location.hash.replace(/^#/, "");
+    if (!hash) return undefined;
+    const raw = new URLSearchParams(hash).get("tgWebAppThemeParams");
+    if (!raw) return undefined;
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === "object") {
+      return parsed as TelegramThemeParams;
+    }
+  } catch {
+    // Ignore malformed hash params.
+  }
+  return undefined;
 }
 
 function applyThemeParams(
@@ -105,6 +118,60 @@ export function telegramClose() {
   postWebViewEvent("web_app_close");
 }
 
+// LIFO stack so nested screens/modals own Telegram's single BackButton cleanly
+// without double-firing parent handlers.
+type BackEntry = {
+  id: symbol;
+  visible: boolean;
+  cb: () => void;
+};
+
+const backStack: BackEntry[] = [];
+let backListenerInstalled = false;
+
+function topVisibleBackEntry(): BackEntry | undefined {
+  for (let i = backStack.length - 1; i >= 0; i--) {
+    if (backStack[i].visible) return backStack[i];
+  }
+  return undefined;
+}
+
+function syncBackButton() {
+  const wa = window.Telegram?.WebApp;
+  const top = topVisibleBackEntry();
+  const show = Boolean(top);
+  if (wa?.BackButton) {
+    if (show) wa.BackButton.show?.();
+    else wa.BackButton.hide?.();
+  }
+  postWebViewEvent("web_app_setup_back_button", { is_visible: show });
+}
+
+function handleBackPressed() {
+  const top = topVisibleBackEntry();
+  top?.cb();
+}
+
+function ensureBackListener() {
+  if (backListenerInstalled) return;
+  backListenerInstalled = true;
+  const wa = window.Telegram?.WebApp;
+  wa?.BackButton?.onClick?.(handleBackPressed);
+  window.addEventListener("message", (e: MessageEvent) => {
+    let data = e.data;
+    if (typeof data === "string") {
+      try {
+        data = JSON.parse(data);
+      } catch {
+        return;
+      }
+    }
+    if (data?.eventType === "back_button_pressed") {
+      handleBackPressed();
+    }
+  });
+}
+
 export function useTelegramWebAppTheme() {
   useEffect(() => {
     const wa = window.Telegram?.WebApp;
@@ -114,8 +181,11 @@ export function useTelegramWebAppTheme() {
     postWebViewEvent("web_app_expand");
     postWebViewEvent("web_app_request_theme");
 
+    const hashParams = readHashThemeParams();
     if (wa?.themeParams || wa?.colorScheme) {
       applyThemeParams(wa.themeParams, wa.colorScheme);
+    } else if (hashParams) {
+      applyThemeParams(hashParams);
     }
 
     const onTheme = () => applyThemeParams(wa?.themeParams, wa?.colorScheme);
@@ -130,7 +200,10 @@ export function useTelegramWebAppTheme() {
           return;
         }
       }
-      if (data?.eventType === "theme_changed" && data?.eventData?.theme_params) {
+      if (
+        data?.eventType === "theme_changed" &&
+        data?.eventData?.theme_params
+      ) {
         applyThemeParams(data.eventData.theme_params);
       }
     };
@@ -202,37 +275,25 @@ export function useTelegramMainButton(
   }, [visible, text, busy]);
 }
 
-export function useTelegramBackButton(onBack: () => void) {
+export function useTelegramBackButton(onBack: () => void, visible = true) {
   const cbRef = useRef(onBack);
   cbRef.current = onBack;
 
   useEffect(() => {
-    const wa = window.Telegram?.WebApp;
-    const handler = () => cbRef.current();
-    wa?.BackButton?.show?.();
-    wa?.BackButton?.onClick?.(handler);
-    postWebViewEvent("web_app_setup_back_button", { is_visible: true });
-
-    const onMessage = (e: MessageEvent) => {
-      let data = e.data;
-      if (typeof data === "string") {
-        try {
-          data = JSON.parse(data);
-        } catch {
-          return;
-        }
-      }
-      if (data?.eventType === "back_button_pressed") {
-        cbRef.current();
-      }
+    ensureBackListener();
+    const id = Symbol("back-button");
+    const entry: BackEntry = {
+      id,
+      visible,
+      cb: () => cbRef.current(),
     };
-    window.addEventListener("message", onMessage);
+    backStack.push(entry);
+    syncBackButton();
 
     return () => {
-      wa?.BackButton?.offClick?.(handler);
-      wa?.BackButton?.hide?.();
-      postWebViewEvent("web_app_setup_back_button", { is_visible: false });
-      window.removeEventListener("message", onMessage);
+      const idx = backStack.findIndex((item) => item.id === id);
+      if (idx !== -1) backStack.splice(idx, 1);
+      syncBackButton();
     };
-  }, []);
+  }, [visible]);
 }

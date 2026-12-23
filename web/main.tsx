@@ -1,6 +1,11 @@
 import { StoryArchivePanel } from "./stories";
 import { SettingsApp } from "./settings";
 import { profile, base, api, warn, color, type Status } from "./api";
+import {
+  telegramClose,
+  useTelegramBackButton,
+  useTelegramWebAppTheme,
+} from "./telegramWebApp";
 import { Loading } from "./loading";
 import { useDialogs, DialogList, LiveChat } from "./dialogs";
 import { Telegram, Backups, Cooldown } from "./backup";
@@ -22,6 +27,7 @@ import {
   ChevronRight,
   User,
   History,
+  X,
 } from "lucide-react";
 import styles from "./style.module.css";
 
@@ -174,6 +180,7 @@ function App() {
     [setup, initialize] = useState(false),
     [notice, notify] = useState(""),
     [theme] = useState(localStorage.theme || "System");
+  useTelegramWebAppTheme();
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
     localStorage.theme = theme;
@@ -335,6 +342,38 @@ function Importer({
       })
       .catch(warn);
 
+  const canGoBackFromAuth = hasAuthorized || accounts.length > 1;
+
+  const handleBack = useCallback(() => {
+    if (view === "backup") {
+      setView("chats");
+      return;
+    }
+    if (view === "chats") {
+      if (!isStories && dialogs.current) {
+        dialogs.select("");
+        return;
+      }
+      setQ("");
+      dialogs.choose([]);
+      dialogs.select("");
+      void reloadAccounts();
+      setView("accounts");
+      return;
+    }
+    if (view === "addAccount") {
+      setView("accounts");
+      return;
+    }
+    if (view === "auth" && canGoBackFromAuth) {
+      setView("accounts");
+      return;
+    }
+    telegramClose();
+  }, [view, isStories, dialogs, reloadAccounts, canGoBackFromAuth]);
+
+  useTelegramBackButton(handleBack);
+
   return (
     <>
       <Wallpaper value={wallpaper} />
@@ -368,17 +407,28 @@ function Importer({
           )}
           {view === "auth" && (
             <>
-              {(hasAuthorized || accounts.length > 1) && (
-                <header>
+              <header className="appHeader">
+                {canGoBackFromAuth && (
                   <button
+                    type="button"
+                    className="appIconBtn"
                     aria-label="Back to accounts"
                     onClick={() => setView("accounts")}
                   >
-                    <ArrowLeft />
+                    <ArrowLeft size={20} />
                   </button>
-                  <b>Connect account</b>
-                </header>
-              )}
+                )}
+                <h1 className="appHeaderTitle">Connect account</h1>
+                <span className="appHeaderSpacer" />
+                <button
+                  type="button"
+                  className="appIconBtn"
+                  aria-label="Close"
+                  onClick={telegramClose}
+                >
+                  <X size={20} />
+                </button>
+              </header>
               <div className="importerScroll">
                 <Telegram s={s} />
               </div>
@@ -387,22 +437,32 @@ function Importer({
           {view === "chats" &&
             (isStories ? (
               <>
-                <header>
+                <header className="appHeader">
                   <button
+                    type="button"
+                    className="appIconBtn"
                     aria-label="Back to accounts"
                     onClick={() => {
                       void reloadAccounts();
                       setView("accounts");
                     }}
                   >
-                    <ArrowLeft />
+                    <ArrowLeft size={20} />
                   </button>
-                  <span className="clip flex">
-                    <b>
+                  <span className="appHeaderText">
+                    <h1 className="appHeaderTitle">
                       {activeAccount ? accountLabel(activeAccount) : "Stories"}
-                    </b>
+                    </h1>
                     <small>Select stories to archive</small>
                   </span>
+                  <button
+                    type="button"
+                    className="appIconBtn"
+                    aria-label="Close"
+                    onClick={telegramClose}
+                  >
+                    <X size={20} />
+                  </button>
                 </header>
                 <StoryArchivePanel connected={online} />
               </>
@@ -417,8 +477,10 @@ function Importer({
               />
             ) : (
               <>
-                <header>
+                <header className="appHeader">
                   <button
+                    type="button"
+                    className="appIconBtn"
                     aria-label="Back to accounts"
                     onClick={() => {
                       setQ("");
@@ -428,22 +490,33 @@ function Importer({
                       setView("accounts");
                     }}
                   >
-                    <ArrowLeft />
+                    <ArrowLeft size={20} />
                   </button>
-                  <span className="clip flex">
-                    <b>
+                  <span className="appHeaderText">
+                    <h1 className="appHeaderTitle">
                       {activeAccount ? accountLabel(activeAccount) : "Chats"}
-                    </b>
+                    </h1>
                     <small>Select chats to archive</small>
                   </span>
                   {activeJob && (
                     <button
+                      type="button"
+                      className="appIconBtn"
                       title="Current backup"
+                      aria-label="Current backup"
                       onClick={() => setView("backup")}
                     >
-                      <CloudDownload />
+                      <CloudDownload size={20} />
                     </button>
                   )}
+                  <button
+                    type="button"
+                    className="appIconBtn"
+                    aria-label="Close"
+                    onClick={telegramClose}
+                  >
+                    <X size={20} />
+                  </button>
                 </header>
                 <div className="search importerSearch">
                   <Search size={19} />
@@ -463,14 +536,25 @@ function Importer({
             ))}
           {view === "backup" && (
             <>
-              <header>
+              <header className="appHeader">
                 <button
+                  type="button"
+                  className="appIconBtn"
                   aria-label="Back to chats"
                   onClick={() => setView("chats")}
                 >
-                  <ArrowLeft />
+                  <ArrowLeft size={20} />
                 </button>
-                <b>Backup</b>
+                <h1 className="appHeaderTitle">Backup</h1>
+                <span className="appHeaderSpacer" />
+                <button
+                  type="button"
+                  className="appIconBtn"
+                  aria-label="Close"
+                  onClick={telegramClose}
+                >
+                  <X size={20} />
+                </button>
               </header>
               <div className="importerScroll">
                 <Backups s={s} start={start} focus />
@@ -488,7 +572,6 @@ function AccountsView({
   online,
   title = "Chat Archive",
   subtitle = "Select a Telegram account to archive chats.",
-  icon = <Archive />,
   onSelect,
   onAdd,
 }: {
@@ -501,50 +584,61 @@ function AccountsView({
   onAdd: () => void;
 }) {
   return (
-    <div className="importerScroll accountPage">
-      <div className="accountHero">
-        <div className="emblem">{icon}</div>
-        <h2>{title}</h2>
-        <p>{subtitle}</p>
-      </div>
-      <div className="accountList">
-        {accounts.map((a) => {
-          const name = accountLabel(a);
-          const connected = a.id === profile ? online || !!a.owner : !!a.owner;
-          return (
-            <button
-              key={a.id}
-              className="accountItem"
-              onClick={() => onSelect(a)}
-            >
-              <span
-                className="avatar accountIcon"
-                style={{ backgroundColor: color(a.id) }}
-              >
-                {name ? name.slice(0, 1).toUpperCase() : <User size={22} />}
-              </span>
-              <span className="clip flex">
-                <b>{name}</b>
-                <small>
-                  {a.owner
-                    ? "Telegram ID " + a.owner
-                    : connected
-                      ? "Connected"
-                      : "Not connected"}
-                </small>
-              </span>
-              <ChevronRight size={20} className="accountChevron" />
-            </button>
-          );
-        })}
-      </div>
-      <div className="accountActions">
-        <button className="primary" onClick={onAdd}>
-          <Plus size={20} />
-          Add account
+    <>
+      <header className="appHeader">
+        <h1 className="appHeaderTitle">{title}</h1>
+        <span className="appHeaderSpacer" />
+        <button
+          type="button"
+          className="appIconBtn"
+          aria-label="Close"
+          onClick={telegramClose}
+        >
+          <X size={20} />
         </button>
+      </header>
+      <div className="importerScroll accountPage">
+        <p className="accountSubtitle">{subtitle}</p>
+        <div className="accountList">
+          {accounts.map((a) => {
+            const name = accountLabel(a);
+            const connected = a.id === profile ? online || !!a.owner : !!a.owner;
+            return (
+              <button
+                key={a.id}
+                type="button"
+                className="accountItem"
+                onClick={() => onSelect(a)}
+              >
+                <span
+                  className="avatar accountIcon"
+                  style={{ backgroundColor: color(a.id) }}
+                >
+                  {name ? name.slice(0, 1).toUpperCase() : <User size={22} />}
+                </span>
+                <span className="clip flex">
+                  <b>{name}</b>
+                  <small>
+                    {a.owner
+                      ? "Telegram ID " + a.owner
+                      : connected
+                        ? "Connected"
+                        : "Not connected"}
+                  </small>
+                </span>
+                <ChevronRight size={20} className="accountChevron" />
+              </button>
+            );
+          })}
+        </div>
+        <div className="accountActions">
+          <button type="button" className="primary" onClick={onAdd}>
+            <Plus size={18} />
+            Add account
+          </button>
+        </div>
       </div>
-    </div>
+    </>
   );
 }
 
@@ -553,11 +647,25 @@ function AddAccountView({ onBack }: { onBack: () => void }) {
     [error, fail] = useState("");
   return (
     <>
-      <header>
-        <button aria-label="Back to accounts" onClick={onBack}>
-          <ArrowLeft />
+      <header className="appHeader">
+        <button
+          type="button"
+          className="appIconBtn"
+          aria-label="Back to accounts"
+          onClick={onBack}
+        >
+          <ArrowLeft size={20} />
         </button>
-        <b>Add account</b>
+        <h1 className="appHeaderTitle">Add account</h1>
+        <span className="appHeaderSpacer" />
+        <button
+          type="button"
+          className="appIconBtn"
+          aria-label="Close"
+          onClick={telegramClose}
+        >
+          <X size={20} />
+        </button>
       </header>
       <div className="importerScroll">
         <article className="card">

@@ -1,6 +1,11 @@
 import { emojiText } from "./emoji";
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { Check, Play, X } from "lucide-react";
 import { api, base } from "./api";
+import {
+  useTelegramBackButton,
+  useTelegramMainButton,
+} from "./telegramWebApp";
 
 type Story = {
   id: number;
@@ -23,28 +28,15 @@ function formatDate(ts: number) {
 }
 
 function PlayIcon() {
-  return (
-    <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-      <path d="M8 5v14l11-7z" />
-    </svg>
-  );
+  return <Play size={12} fill="currentColor" aria-hidden="true" />;
 }
 
 function CheckIcon() {
-  return (
-    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <polyline points="20 6 9 17 4 12" />
-    </svg>
-  );
+  return <Check size={14} strokeWidth={3} aria-hidden="true" />;
 }
 
 function CloseIcon() {
-  return (
-    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <line x1="18" y1="6" x2="6" y2="18" />
-      <line x1="6" y1="6" x2="18" y2="18" />
-    </svg>
-  );
+  return <X size={20} strokeWidth={2.2} aria-hidden="true" />;
 }
 
 function Preview({
@@ -60,6 +52,7 @@ function Preview({
   onSave: (id: number) => void;
   close: () => void;
 }) {
+  useTelegramBackButton(close);
   const dialog = useRef<HTMLDialogElement>(null);
   const directSrc = story.key ? base + "media/" + story.key : "";
   const [src, setSrc] = useState(directSrc);
@@ -344,6 +337,15 @@ export function StoryArchivePanel({
   }
 
   const list = tab === "account" ? live : saved;
+
+  useTelegramMainButton(
+    tab === "account" && selected.length > 0 && !preview,
+    `Archive selected (${selected.length})`,
+    busy,
+    () => {
+      void saveIDs(selected);
+    },
+  );
 
   return (
     <>

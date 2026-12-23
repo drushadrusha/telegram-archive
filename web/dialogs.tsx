@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { api, day, time, warn, type Status, type Chat, type Msg } from "./api";
 import { Avatar, Bubble } from "./bubble";
+import { useTelegramMainButton } from "./telegramWebApp";
 
 export function useDialogs(s: Status, active: boolean) {
   const [items, set] = useState<Chat[]>([]),
@@ -146,6 +147,12 @@ export function DialogList({
   error: string;
 }) {
   const [filter, change] = useState("All chats");
+  useTelegramMainButton(
+    d.chosen.length > 0,
+    `Scan ${d.chosen.length} selected`,
+    d.busy,
+    () => start(d.chosen),
+  );
   const rows = d.items.filter(
     (c) =>
       c.title.toLowerCase().includes(q.trim().toLowerCase()) &&
@@ -336,26 +343,31 @@ export function LiveChat({
   }
   return (
     <div className="thread">
-      <header>
+      <header className="appHeader">
         <button
+          type="button"
+          className="appIconBtn"
           onClick={back}
           aria-label="Back to Telegram chats"
         >
-          <ArrowLeft />
+          <ArrowLeft size={20} />
         </button>
         <Photo c={chat} key={chat.photo || chat.id} />
-        <span className="clip flex">
-          <b>{emojiText(chat.title)}</b>
+        <span className="appHeaderText">
+          <h1 className="appHeaderTitle">{emojiText(chat.title)}</h1>
           <small>
             {chat.kind} · {backupLabel(chat)}
           </small>
         </span>
         <button
+          type="button"
+          className="appIconBtn"
           title="Refresh messages"
+          aria-label="Refresh messages"
           onClick={() => refresh((n) => n + 1)}
           disabled={!items && !error}
         >
-          <RefreshCw />
+          <RefreshCw size={20} />
         </button>
       </header>
       <div className="history">
