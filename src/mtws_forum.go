@@ -56,6 +56,9 @@ func (f legacyForumTopics) Encode(b *bin.Buffer) error {
 
 func decodeLegacyGetForumTopics(b *bin.Buffer) (tg.MessagesGetForumTopicsRequest, error) {
 	var q tg.MessagesGetForumTopicsRequest
+	if err := b.ConsumeID(legacyGetForumTopicsRequestTypeID); err != nil {
+		return q, err
+	}
 	flags, err := b.Uint32()
 	if err != nil {
 		return q, err
