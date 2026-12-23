@@ -40,6 +40,7 @@ services:
 
   whisper:
     image: ghcr.io/ggml-org/whisper.cpp:main
+    platform: linux/amd64
     restart: unless-stopped
     command:
       - whisper-server
