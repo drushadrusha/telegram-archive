@@ -2,12 +2,67 @@ package main
 
 import (
 	"log"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 )
 
 var webKStaticHandler http.Handler
+
+func originFromURL(raw string) string {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return ""
+	}
+	return u.Scheme + "://" + u.Host
+}
+
+func requestScheme(r *http.Request) string {
+	if proto := strings.TrimSpace(r.Header.Get("X-Forwarded-Proto")); proto != "" {
+		if proto == "https" || proto == "http" {
+			return proto
+		}
+	}
+	if r.TLS != nil {
+		return "https"
+	}
+	return "http"
+}
+
+// allowedMiniAppOrigins builds a dynamic list of origins for CSP frame-src and
+// frame-ancestors so deployments work on any port, domain, or subdomain.
+func allowedMiniAppOrigins(r *http.Request) string {
+	seen := map[string]bool{}
+	origins := []string{"'self'"}
+	add := func(o string) {
+		if o != "" && !seen[o] {
+			seen[o] = true
+			origins = append(origins, o)
+		}
+	}
+	scheme := requestScheme(r)
+	if r.Host != "" {
+		add(scheme + "://" + r.Host)
+		host, port, err := net.SplitHostPort(r.Host)
+		if err != nil {
+			host = r.Host
+		}
+		if host == "127.0.0.1" || host == "localhost" {
+			for _, h := range []string{"127.0.0.1", "localhost"} {
+				if port != "" {
+					add(scheme + "://" + net.JoinHostPort(h, port))
+				} else {
+					add(scheme + "://" + h)
+				}
+			}
+		}
+	}
+	add(originFromURL(os.Getenv("ARCHIVE_PUBLIC_URL")))
+	add(originFromURL(os.Getenv("ARCHIVE_PARENT_ORIGIN")))
+	return strings.Join(origins, " ")
+}
 
 func initWebKStatic() {
 	if st, err := os.Stat("webk/upstream/dist"); err != nil || !st.IsDir() {
@@ -22,7 +77,8 @@ func initWebKStatic() {
 			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 		}
 		w.Header().Set("X-Content-Type-Options", "nosniff")
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' blob:; worker-src 'self' blob:; connect-src 'self' ws://127.0.0.1:8080 ws://localhost:8080 wss: ws: blob: data:; frame-src 'self' http://localhost:8080 http://127.0.0.1:8080; img-src 'self' data: blob: https://tile.openstreetmap.org; media-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
+		frameOrigins := allowedMiniAppOrigins(r)
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' blob:; worker-src 'self' blob:; connect-src 'self' wss: ws: blob: data:; frame-src "+frameOrigins+"; img-src 'self' data: blob: https://tile.openstreetmap.org; media-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
 		if p == "/site_apple.webmanifest" {
 			w.Header().Set("Content-Type", "application/manifest+json")
 			_, _ = w.Write([]byte(`{"name":"Telegram Archive","short_name":"Archive","display":"standalone"}`))
