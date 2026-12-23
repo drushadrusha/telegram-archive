@@ -79,6 +79,17 @@ func ensureLogTables() {
 		channel INTEGER PRIMARY KEY,
 		read_max_id INTEGER NOT NULL DEFAULT 0
 	)`)
+	now := int(time.Now().Unix())
+	for _, chID := range localLogChannelIDs {
+		if val(`select count(*) from log_messages where channel=?`, chID) == "0" {
+			text := "Import Logs initialized. Completed and failed imports will appear here in real time."
+			if chID == whisperLogChannelID {
+				text = "Whisper Logs initialized. Every voice and video message processed by Whisper will appear here in real time with its transcript or error."
+			}
+			run(`insert into log_messages(channel, id, date, text) values(?, 1, ?, ?)`, chID, now, text)
+			run(`insert or ignore into log_state(channel, read_max_id) values(?, 1)`, chID)
+		}
+	}
 }
 
 func logChannelTopID(channelID int64) int {

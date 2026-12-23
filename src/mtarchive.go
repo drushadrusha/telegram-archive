@@ -341,6 +341,18 @@ func (a *archiveRPC) dialogs(q tg.MessagesGetDialogsRequest) (bin.Encoder, error
 			res.Messages = append(res.Messages, a.wireMessage(d.key, m, d.raw))
 		}
 	}
+	if folder == 0 && q.OffsetDate == 0 {
+		for _, chID := range localLogChannelIDs {
+			dlg, msg, chats, users := a.logChannelDialog(chID)
+			res.Dialogs = append([]tg.DialogClass{dlg}, res.Dialogs...)
+			if msg != nil {
+				res.Messages = append([]tg.MessageClass{msg}, res.Messages...)
+			}
+			entities.chats = append(chats, entities.chats...)
+			entities.users = append(users, entities.users...)
+			res.Count++
+		}
+	}
 	res.Users = entities.users
 	res.Chats = entities.chats
 	return &res, nil
@@ -563,18 +575,6 @@ func (a *archiveRPC) pinnedDialogs(folder int, state tg.UpdatesState) (*tg.Messa
 	}
 	res.Users = entities.users
 	res.Chats = entities.chats
-	for _, chID := range localLogChannelIDs {
-		if folder != 0 {
-			continue
-		}
-		dlg, msg, chats, users := a.logChannelDialog(chID)
-		res.Dialogs = append([]tg.DialogClass{dlg}, res.Dialogs...)
-		if msg != nil {
-			res.Messages = append([]tg.MessageClass{msg}, res.Messages...)
-		}
-		res.Chats = append(chats, res.Chats...)
-		res.Users = append(users, res.Users...)
-	}
 	for _, botID := range []int64{aiBotID, settingsBotID, storyBotID, archiveBotID} {
 		bf, bp, _ := a.botDialogState(botID)
 		if bf != folder || bp <= 0 {
