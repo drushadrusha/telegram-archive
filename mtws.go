@@ -697,8 +697,7 @@ func (w *wsArchiveRPC) OnMessage(s *tgtest.Server, r *tgtest.Request) (err error
 				return tgerr.New(500, "SAVE_FAILED")
 			}
 			sess.mu.Lock()
-			sess.pts++
-			userPts := sess.pts
+			userPts := max(1, sess.pts)
 			curSeq := max(1, sess.seq)
 			tgSess := sess.updatesSess
 			hasUpd := sess.hasUpdates
@@ -714,11 +713,11 @@ func (w *wsArchiveRPC) OnMessage(s *tgtest.Server, r *tgtest.Request) (err error
 					log.Printf("aiBot reply save failed: %v", err)
 					return
 				}
+				// Ensure Web K processes the sendMessage RPC response before the bot reply arrives.
+				time.Sleep(50 * time.Millisecond)
 				sess.mu.Lock()
-				sess.pts++
-				botPts := sess.pts
-				sess.seq++
-				botSeq := sess.seq
+				botPts := max(1, sess.pts)
+				botSeq := max(1, sess.seq)
 				sess.mu.Unlock()
 				sendTo := tgSess
 				if !hasUpd {
@@ -728,7 +727,7 @@ func (w *wsArchiveRPC) OnMessage(s *tgtest.Server, r *tgtest.Request) (err error
 					sendTo = fallbackSess
 				}
 				upd := &tg.Updates{
-					Updates: []tg.UpdateClass{&tg.UpdateNewMessage{Message: replyMsg, Pts: botPts, PtsCount: 1}},
+					Updates: []tg.UpdateClass{&tg.UpdateNewMessage{Message: replyMsg, Pts: botPts, PtsCount: 0}},
 					Users:   []tg.UserClass{archiveBotUser(aiBotID)},
 					Date:    int(time.Now().Unix()),
 					Seq:     botSeq,
@@ -740,7 +739,7 @@ func (w *wsArchiveRPC) OnMessage(s *tgtest.Server, r *tgtest.Request) (err error
 			return s.SendResult(r, &tg.Updates{
 				Updates: []tg.UpdateClass{
 					&tg.UpdateMessageID{ID: msgID, RandomID: q.RandomID},
-					&tg.UpdateNewMessage{Message: wireMsg, Pts: userPts, PtsCount: 1},
+					&tg.UpdateNewMessage{Message: wireMsg, Pts: userPts, PtsCount: 0},
 				},
 				Users: []tg.UserClass{archiveBotUser(aiBotID), a.user(a.self)},
 				Date:  now,
