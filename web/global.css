@@ -9,8 +9,12 @@
     sans-serif;
   --panel: white;
   --ink: #18222c;
-  --dim: #687d8e;
-  --blue: #198cdc;
+  --dim: #526677;
+  --blue: #0f75bc;
+  --blue-hover: #0c629f;
+  --ok: #1b6e3c;
+  --danger: #c62828;
+  --warn: #8a5300;
   --hover: #f1f5f8;
   --edge: #dae3eb;
   --out: #e2ffc8;
@@ -20,8 +24,12 @@
   color-scheme: dark;
   --panel: #202e3c;
   --ink: #edf4fa;
-  --dim: #a2b5c8;
-  --blue: #51acf3;
+  --dim: #a6b9cc;
+  --blue: #64b5f6;
+  --blue-hover: #4ba4ef;
+  --ok: #5cd68d;
+  --danger: #ff7b7b;
+  --warn: #ffb74d;
   --hover: #16232e;
   --edge: #394a5b;
   --out: #315979;
@@ -31,17 +39,26 @@
     color-scheme: dark;
     --panel: #202e3c;
     --ink: #edf4fa;
-    --dim: #a2b5c8;
-    --blue: #51acf3;
+    --dim: #a6b9cc;
+    --blue: #64b5f6;
+    --blue-hover: #4ba4ef;
+    --ok: #5cd68d;
+    --danger: #ff7b7b;
+    --warn: #ffb74d;
     --hover: #16232e;
     --edge: #394a5b;
     --out: #315979;
   }
 }
 button,
-input {
+input,
+select {
   font: inherit;
   color: inherit;
+}
+:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
 }
 button,
 a {
@@ -78,7 +95,7 @@ button svg {
 .round,
 .brand,
 .emblem {
-  background: #209bea;
+  background: var(--blue);
   color: white;
   display: flex;
   align-items: center;
@@ -93,7 +110,17 @@ button svg {
 }
 .primary:hover,
 .round:hover {
-  background: #118cd8;
+  background: var(--blue-hover);
+}
+:root[data-theme="Dark"] .primary,
+:root[data-theme="Dark"] .round,
+:root[data-theme="Dark"] .brand,
+:root[data-theme="Dark"] .emblem {
+  background: #1a7fd4;
+}
+:root[data-theme="Dark"] .primary:hover,
+:root[data-theme="Dark"] .round:hover {
+  background: #156db8;
 }
 input {
   display: block;
@@ -117,7 +144,7 @@ small {
   font-size: 13px;
 }
 .error {
-  color: #e75b5b;
+  color: var(--danger);
 }
 .toast,
 .cool {

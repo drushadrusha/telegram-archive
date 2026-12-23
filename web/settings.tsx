@@ -1,7 +1,31 @@
-import React, { useEffect, useState } from "react";
-import { Settings as SettingsIcon, Check, Save, Sparkles, Mic, LockKeyhole } from "lucide-react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  AlertTriangle,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  Eye,
+  EyeOff,
+  Languages,
+  LockKeyhole,
+  Mic,
+  RefreshCw,
+  RotateCcw,
+  Save,
+  Sparkles,
+  Trash2,
+  X,
+} from "lucide-react";
 import { api, setMiniAppAuthToken } from "./api";
+import { Loading } from "./loading";
+import {
+  telegramClose,
+  useTelegramBackButton,
+  useTelegramMainButton,
+  useTelegramWebAppTheme,
+} from "./telegramWebApp";
 import { Wallpaper, readWallpaper } from "./wallpaper";
+import s from "./settings.module.css";
 
 type SpeechStats = {
   done: number;
@@ -26,70 +50,219 @@ type AppSettings = {
   basicAuthEnvLocked: boolean;
 };
 
+type Snapshot = {
+  whisperUrl: string;
+  autoTranscribe: boolean;
+  llmUrl: string;
+  llmModel: string;
+  basicAuthEnabled: boolean;
+  basicAuthUser: string;
+};
+
+type ProbeState = { ok: boolean; message: string } | null;
+
 export function SettingsApp() {
+  useTelegramWebAppTheme();
+  useTelegramBackButton(telegramClose);
+
+  const [wallpaper] = useState(readWallpaper);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
+
   const [whisperUrl, setWhisperUrl] = useState("");
   const [whisperEnv, setWhisperEnv] = useState("");
   const [translator, setTranslator] = useState("mymemory");
   const [autoTranscribe, setAutoTranscribe] = useState(false);
   const [stats, setStats] = useState<SpeechStats | null>(null);
+
   const [llmUrl, setLlmUrl] = useState("");
   const [llmEnv, setLlmEnv] = useState("");
   const [llmModel, setLlmModel] = useState("");
   const [llmApiKey, setLlmApiKey] = useState("");
   const [hasLlmApiKey, setHasLlmApiKey] = useState(false);
   const [keyDirty, setKeyDirty] = useState(false);
+  const [showLlmKey, setShowLlmKey] = useState(false);
+  const [aiOpen, setAiOpen] = useState(false);
+
   const [basicAuthEnabled, setBasicAuthEnabled] = useState(false);
   const [basicAuthUser, setBasicAuthUser] = useState("");
   const [basicAuthPass, setBasicAuthPass] = useState("");
   const [hasBasicAuthPass, setHasBasicAuthPass] = useState(false);
   const [basicAuthEnvLocked, setBasicAuthEnvLocked] = useState(false);
   const [passDirty, setPassDirty] = useState(false);
-  const [loading, setLoading] = useState(true);
-  const [busy, setBusy] = useState(false);
-  const [queueBusy, setQueueBusy] = useState(false);
-  const [status, setStatus] = useState("");
-  const [error, setError] = useState("");
-  const [wallpaper] = useState(readWallpaper);
+  const [showBasicPass, setShowBasicPass] = useState(false);
 
-  useEffect(() => {
-    api<AppSettings>("settings/app")
-      .then((res) => {
-        setWhisperUrl(res.whisperUrl || "");
-        setWhisperEnv(res.whisperEnv || "");
-        setTranslator(res.translator || "mymemory");
-        setAutoTranscribe(Boolean(res.autoTranscribe));
-        setStats(res.speechStats || null);
-        setLlmUrl(res.llmUrl || "");
-        setLlmEnv(res.llmEnv || "");
-        setLlmModel(res.llmModel || "");
-        setHasLlmApiKey(Boolean(res.hasLlmApiKey));
-        setBasicAuthEnabled(Boolean(res.basicAuthEnabled));
-        setBasicAuthUser(res.basicAuthUser || "");
-        setHasBasicAuthPass(Boolean(res.hasBasicAuthPass));
-        setBasicAuthEnvLocked(Boolean(res.basicAuthEnvLocked));
-      })
-      .catch((e) => setError((e as Error).message))
-      .finally(() => setLoading(false));
+  const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
+
+  const [busy, setBusy] = useState(false);
+  const [saveMsg, setSaveMsg] = useState("");
+  const [saveError, setSaveError] = useState("");
+
+  const [queueBusy, setQueueBusy] = useState(false);
+  const [confirmQueue, setConfirmQueue] = useState(false);
+  const [queueMsg, setQueueMsg] = useState("");
+  const [queueError, setQueueError] = useState("");
+
+  const [pollError, setPollError] = useState(false);
+  const pollFailCount = useRef(0);
+
+  const [whisperProbe, setWhisperProbe] = useState<ProbeState>(null);
+  const [whisperProbing, setWhisperProbing] = useState(false);
+  const [llmProbe, setLlmProbe] = useState<ProbeState>(null);
+  const [llmProbing, setLlmProbing] = useState(false);
+
+  const applyLoaded = useCallback((res: AppSettings) => {
+    const snap: Snapshot = {
+      whisperUrl: res.whisperUrl || "",
+      autoTranscribe: Boolean(res.autoTranscribe),
+      llmUrl: res.llmUrl || "",
+      llmModel: res.llmModel || "",
+      basicAuthEnabled: Boolean(res.basicAuthEnabled),
+      basicAuthUser: res.basicAuthUser || "",
+    };
+    setSnapshot(snap);
+    setWhisperUrl(snap.whisperUrl);
+    setWhisperEnv(res.whisperEnv || "");
+    setTranslator(res.translator || "mymemory");
+    setAutoTranscribe(snap.autoTranscribe);
+    setStats(res.speechStats || null);
+    setLlmUrl(snap.llmUrl);
+    setLlmEnv(res.llmEnv || "");
+    setLlmModel(snap.llmModel);
+    setHasLlmApiKey(Boolean(res.hasLlmApiKey));
+    setKeyDirty(false);
+    setLlmApiKey("");
+    setAiOpen(Boolean(snap.llmUrl || snap.llmModel || res.hasLlmApiKey || res.llmEnv));
+    setBasicAuthEnabled(snap.basicAuthEnabled);
+    setBasicAuthUser(snap.basicAuthUser);
+    setHasBasicAuthPass(Boolean(res.hasBasicAuthPass));
+    setBasicAuthEnvLocked(Boolean(res.basicAuthEnvLocked));
+    setPassDirty(false);
+    setBasicAuthPass("");
   }, []);
 
-  // Poll transcription progress every 3s while Whisper has queued items.
+  const loadSettings = useCallback(async () => {
+    setLoading(true);
+    setLoadError("");
+    try {
+      const res = await api<AppSettings>("settings/app");
+      applyLoaded(res);
+    } catch (e) {
+      setLoadError((e as Error).message || "Could not load settings.");
+    } finally {
+      setLoading(false);
+    }
+  }, [applyLoaded]);
+
+  useEffect(() => {
+    void loadSettings();
+  }, [loadSettings]);
+
+  const refreshStats = useCallback(async () => {
+    try {
+      const res = await api<AppSettings>("settings/app");
+      if (res.speechStats) setStats(res.speechStats);
+      pollFailCount.current = 0;
+      setPollError(false);
+    } catch {
+      pollFailCount.current += 1;
+      if (pollFailCount.current >= 2) setPollError(true);
+    }
+  }, []);
+
   useEffect(() => {
     if (!stats || stats.queued <= 0) return;
     const id = setInterval(() => {
-      api<AppSettings>("settings/app")
-        .then((res) => {
-          if (res.speechStats) setStats(res.speechStats);
-        })
-        .catch(() => {});
+      void refreshStats();
     }, 3000);
     return () => clearInterval(id);
-  }, [stats?.queued]);
+  }, [stats?.queued, refreshStats]);
 
-  async function save(e: React.FormEvent) {
-    e.preventDefault();
+  const isDirty = useMemo(() => {
+    if (!snapshot) return false;
+    return (
+      whisperUrl !== snapshot.whisperUrl ||
+      autoTranscribe !== snapshot.autoTranscribe ||
+      llmUrl !== snapshot.llmUrl ||
+      llmModel !== snapshot.llmModel ||
+      keyDirty ||
+      basicAuthEnabled !== snapshot.basicAuthEnabled ||
+      basicAuthUser !== snapshot.basicAuthUser ||
+      passDirty
+    );
+  }, [
+    snapshot,
+    whisperUrl,
+    autoTranscribe,
+    llmUrl,
+    llmModel,
+    keyDirty,
+    basicAuthEnabled,
+    basicAuthUser,
+    passDirty,
+  ]);
+
+  const authWillChange = useMemo(() => {
+    if (!snapshot || basicAuthEnvLocked) return false;
+    return (
+      basicAuthEnabled !== snapshot.basicAuthEnabled ||
+      basicAuthUser.trim() !== snapshot.basicAuthUser ||
+      (passDirty && basicAuthPass.length > 0)
+    );
+  }, [snapshot, basicAuthEnvLocked, basicAuthEnabled, basicAuthUser, passDirty, basicAuthPass]);
+
+  useEffect(() => {
+    if (!isDirty) return;
+    const handler = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", handler);
+    return () => window.removeEventListener("beforeunload", handler);
+  }, [isDirty]);
+
+  const discardChanges = useCallback(() => {
+    if (!snapshot) return;
+    setWhisperUrl(snapshot.whisperUrl);
+    setAutoTranscribe(snapshot.autoTranscribe);
+    setLlmUrl(snapshot.llmUrl);
+    setLlmModel(snapshot.llmModel);
+    setKeyDirty(false);
+    setLlmApiKey("");
+    setBasicAuthEnabled(snapshot.basicAuthEnabled);
+    setBasicAuthUser(snapshot.basicAuthUser);
+    setPassDirty(false);
+    setBasicAuthPass("");
+    setSaveError("");
+    setSaveMsg("");
+  }, [snapshot]);
+
+  const save = useCallback(async () => {
+    setSaveMsg("");
+    setSaveError("");
+
+    if (!basicAuthEnvLocked && basicAuthEnabled) {
+      if (!basicAuthUser.trim()) {
+        setSaveError("Enter a username before enabling HTTP Basic Auth.");
+        return;
+      }
+      if (passDirty) {
+        if (basicAuthPass.trim().length < 8) {
+          setSaveError("Basic Auth password must be at least 8 non-space characters.");
+          return;
+        }
+      } else if (!hasBasicAuthPass) {
+        setSaveError("Set a password (8+ characters) before enabling HTTP Basic Auth.");
+        return;
+      }
+    } else if (!basicAuthEnvLocked && passDirty && basicAuthPass.length > 0) {
+      if (basicAuthPass.trim().length < 8) {
+        setSaveError("Basic Auth password must be at least 8 non-space characters.");
+        return;
+      }
+    }
+
     setBusy(true);
-    setStatus("");
-    setError("");
     try {
       const saved = await api<{ mauth?: string } | boolean>("settings/app", {
         whisperUrl: whisperUrl.trim(),
@@ -104,9 +277,18 @@ export function SettingsApp() {
       });
       if (saved && typeof saved === "object" && saved.mauth) {
         setMiniAppAuthToken(saved.mauth);
-      } else if (!basicAuthEnabled) {
+      } else if (!basicAuthEnabled && !basicAuthEnvLocked) {
         setMiniAppAuthToken("");
       }
+      const nextSnap: Snapshot = {
+        whisperUrl: whisperUrl.trim(),
+        autoTranscribe,
+        llmUrl: llmUrl.trim(),
+        llmModel: llmModel.trim(),
+        basicAuthEnabled,
+        basicAuthUser: basicAuthUser.trim(),
+      };
+      setSnapshot(nextSnap);
       if (keyDirty) {
         setHasLlmApiKey(Boolean(llmApiKey.trim()));
         setKeyDirty(false);
@@ -117,455 +299,724 @@ export function SettingsApp() {
         setPassDirty(false);
         setBasicAuthPass("");
       }
-      const fresh = await api<AppSettings>("settings/app");
-      setStats(fresh.speechStats || null);
-      setStatus("Saved");
+      void refreshStats();
+      setSaveMsg("Settings saved");
     } catch (err) {
-      setError((err as Error).message);
+      setSaveError((err as Error).message || "Could not save settings.");
     } finally {
       setBusy(false);
     }
-  }
+  }, [
+    basicAuthEnvLocked,
+    basicAuthEnabled,
+    basicAuthUser,
+    basicAuthPass,
+    passDirty,
+    hasBasicAuthPass,
+    whisperUrl,
+    translator,
+    autoTranscribe,
+    llmUrl,
+    llmModel,
+    keyDirty,
+    llmApiKey,
+    refreshStats,
+  ]);
 
-  async function transcribeAll() {
+  useTelegramMainButton(isDirty && !loading && !loadError, "Save settings", busy, () => {
+    void save();
+  });
+
+  async function runEnqueueAll() {
+    setConfirmQueue(false);
     setQueueBusy(true);
-    setError("");
-    setStatus("");
+    setQueueError("");
+    setQueueMsg("");
     try {
       const res = await api<{ queued: number; stats: SpeechStats }>(
         "speech/enqueue-all",
         {},
       );
       setStats(res.stats);
-      setStatus(
+      setQueueMsg(
         res.queued > 0
-          ? `Queued ${res.queued} voice/video messages`
-          : "All voice & video messages are already queued or done",
+          ? `Queued ${res.queued} voice/video messages.`
+          : "All voice and video messages are already queued or done.",
       );
     } catch (err) {
-      setError((err as Error).message);
+      setQueueError((err as Error).message || "Could not queue transcription.");
     } finally {
       setQueueBusy(false);
     }
   }
+
+  async function runRetryFailed() {
+    setQueueBusy(true);
+    setQueueError("");
+    setQueueMsg("");
+    try {
+      const res = await api<{ queued: number; stats: SpeechStats }>(
+        "speech/retry-failed",
+        {},
+      );
+      setStats(res.stats);
+      setQueueMsg(
+        res.queued > 0
+          ? `Re-queued ${res.queued} failed messages.`
+          : "No failed messages to retry.",
+      );
+    } catch (err) {
+      setQueueError((err as Error).message || "Could not retry failed items.");
+    } finally {
+      setQueueBusy(false);
+    }
+  }
+
+  async function testConnection(kind: "whisper" | "llm") {
+    const isWhisper = kind === "whisper";
+    const setProbing = isWhisper ? setWhisperProbing : setLlmProbing;
+    const setProbe = isWhisper ? setWhisperProbe : setLlmProbe;
+    const url = (isWhisper ? whisperUrl : llmUrl).trim();
+    setProbing(true);
+    setProbe(null);
+    try {
+      const res = await api<{ ok: boolean; message: string }>(
+        "settings/test-connection",
+        { key: kind, value: url },
+      );
+      setProbe({ ok: res.ok, message: res.message });
+    } catch (err) {
+      setProbe({ ok: false, message: (err as Error).message });
+    } finally {
+      setProbing(false);
+    }
+  }
+
+  const total = stats ? stats.done + stats.queued + stats.pending + stats.failed : 0;
+  const donePct = stats && total > 0 ? Math.round((stats.done / total) * 100) : 0;
+  const pct = (n: number) => (total > 0 ? `${(n / total) * 100}%` : "0%");
 
   return (
     <>
       <Wallpaper value={wallpaper} />
       <div className="importerShell">
         <div className="importerPanel">
-          <div className="importerScroll accountPage">
-            <div className="accountHero">
-              <div className="emblem">
-                <SettingsIcon />
-              </div>
-              <h2>Settings</h2>
-              <p>Configure transcription, AI search, and translation.</p>
+          <div className={s.shell}>
+            <header className={s.header}>
+              <h1 className={s.headerTitle}>Settings</h1>
+              <span className={s.headerSpacer} />
+              <button
+                type="button"
+                className={s.iconBtn}
+                onClick={telegramClose}
+                aria-label="Close settings"
+              >
+                <X size={20} />
+              </button>
+            </header>
+
+            <div className={s.scroll}>
+              {loading ? (
+                <div role="status" aria-live="polite">
+                  <Loading>Loading settings…</Loading>
+                </div>
+              ) : loadError ? (
+                <div className={s.errorCard} role="alert">
+                  <p className={s.errText}>
+                    <AlertTriangle size={16} />
+                    {loadError}
+                  </p>
+                  <button
+                    type="button"
+                    className={s.secondary}
+                    onClick={() => void loadSettings()}
+                  >
+                    <RefreshCw size={16} />
+                    Retry
+                  </button>
+                </div>
+              ) : (
+                <form
+                  className={s.form}
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    void save();
+                  }}
+                >
+                  <p className={s.intro}>
+                    Configure transcription, AI search, translation, and access security.
+                  </p>
+
+                  {/* 1. Transcription */}
+                  <section className={s.section} aria-labelledby="sec-whisper">
+                    <div className={s.sectionHead}>
+                      <h2 id="sec-whisper" className={s.sectionTitle}>
+                        <Mic size={16} /> Transcription
+                      </h2>
+                    </div>
+
+                    <div className={s.field}>
+                      <label htmlFor="whisper-url" className={s.fieldLabel}>
+                        Whisper API URL
+                      </label>
+                      <div className={s.inputRow}>
+                        <input
+                          id="whisper-url"
+                          name="whisperUrl"
+                          type="url"
+                          className={`input ${s.input}`}
+                          placeholder={whisperEnv || "http://whisper:8080/inference"}
+                          value={whisperUrl}
+                          onChange={(e) => {
+                            setWhisperUrl(e.target.value);
+                            setWhisperProbe(null);
+                            setSaveMsg("");
+                            setSaveError("");
+                          }}
+                          aria-describedby="whisper-url-hint"
+                          spellCheck={false}
+                          autoComplete="off"
+                        />
+                        <button
+                          type="button"
+                          className={s.secondary}
+                          disabled={whisperProbing}
+                          onClick={() => void testConnection("whisper")}
+                        >
+                          {whisperProbing ? "Testing…" : "Test"}
+                        </button>
+                      </div>
+                      <p id="whisper-url-hint" className={s.hint}>
+                        Leave empty to use default
+                        {whisperEnv ? ` (${whisperEnv})` : " (disabled)"}.
+                      </p>
+                      {whisperProbe && (
+                        <p
+                          role="status"
+                          className={whisperProbe.ok ? s.okText : s.errText}
+                        >
+                          {whisperProbe.ok ? (
+                            <Check size={15} />
+                          ) : (
+                            <AlertTriangle size={15} />
+                          )}
+                          {whisperProbe.message}
+                        </p>
+                      )}
+                    </div>
+
+                    <label className={s.switchRow}>
+                      <span id="auto-tr-label">
+                        Auto-transcribe new voice &amp; video messages
+                      </span>
+                      <input
+                        type="checkbox"
+                        className={s.checkbox}
+                        checked={autoTranscribe}
+                        aria-labelledby="auto-tr-label"
+                        aria-describedby="auto-tr-hint"
+                        onChange={(e) => {
+                          setAutoTranscribe(e.target.checked);
+                          setSaveMsg("");
+                          setSaveError("");
+                        }}
+                      />
+                    </label>
+                    <p id="auto-tr-hint" className={s.hint}>
+                      Automatically queues newly imported voice notes and video messages.
+                      Existing backlog can be queued below.
+                    </p>
+
+                    {stats && (
+                      <div className={s.progressWrap}>
+                        <div className={s.progressHead}>
+                          <span className={s.progressTitle} aria-live="polite">
+                            {stats.queued > 0
+                              ? "Transcribing…"
+                              : total > 0 && stats.done === total
+                                ? "All transcribed"
+                                : "Transcription progress"}
+                          </span>
+                          <span className={s.progressNums}>
+                            {stats.done} / {total} ({donePct}%)
+                          </span>
+                        </div>
+
+                        <div
+                          className={s.progressTrack}
+                          role="progressbar"
+                          aria-label="Transcription progress"
+                          aria-valuemin={0}
+                          aria-valuemax={total || 100}
+                          aria-valuenow={stats.done}
+                        >
+                          {stats.done > 0 && (
+                            <div
+                              className={s.segDone}
+                              style={{ width: pct(stats.done) }}
+                            />
+                          )}
+                          {stats.queued > 0 && (
+                            <div
+                              className={s.segQueued}
+                              style={{ width: pct(stats.queued) }}
+                            />
+                          )}
+                          {stats.failed > 0 && (
+                            <div
+                              className={s.segFailed}
+                              style={{ width: pct(stats.failed) }}
+                            />
+                          )}
+                        </div>
+
+                        <div className={s.legend}>
+                          {[
+                            { label: "Done", count: stats.done, cls: s.dotDone },
+                            { label: "Queued", count: stats.queued, cls: s.dotQueued },
+                            { label: "Failed", count: stats.failed, cls: s.dotFailed },
+                            { label: "Pending", count: stats.pending, cls: s.dotPending },
+                          ].map((item) => (
+                            <span
+                              key={item.label}
+                              className={`${s.legendItem} ${item.count === 0 ? s.legendItemZero : ""}`}
+                            >
+                              <span
+                                className={`${s.dot} ${item.cls}`}
+                                aria-hidden="true"
+                              />
+                              {item.label} <strong>{item.count}</strong>
+                            </span>
+                          ))}
+                        </div>
+
+                        {pollError && (
+                          <p role="status" className={s.warnText}>
+                            <AlertTriangle size={15} />
+                            Live updates paused — retrying…
+                            <button
+                              type="button"
+                              className={s.secondary}
+                              onClick={() => void refreshStats()}
+                            >
+                              <RefreshCw size={14} />
+                              Refresh
+                            </button>
+                          </p>
+                        )}
+                      </div>
+                    )}
+
+                    {confirmQueue && stats && (
+                      <div className={s.confirmBox} role="alert">
+                        <span>
+                          Queue {stats.pending} voice/video messages for Whisper?
+                        </span>
+                        <div className={s.actionRow}>
+                          <button
+                            type="button"
+                            className={s.secondary}
+                            onClick={() => void runEnqueueAll()}
+                          >
+                            Start
+                          </button>
+                          <button
+                            type="button"
+                            className={s.secondary}
+                            onClick={() => setConfirmQueue(false)}
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    <div className={s.actionRow}>
+                      <button
+                        type="button"
+                        className={s.secondary}
+                        disabled={queueBusy || !stats || stats.pending === 0}
+                        onClick={() => {
+                          if (stats && stats.pending > 10) {
+                            setConfirmQueue(true);
+                          } else {
+                            void runEnqueueAll();
+                          }
+                        }}
+                      >
+                        <RefreshCw
+                          size={15}
+                          className={queueBusy ? s.spinning : undefined}
+                        />
+                        {queueBusy
+                          ? "Queueing…"
+                          : stats && stats.pending > 0
+                            ? `Transcribe ${stats.pending} pending`
+                            : "No pending messages"}
+                      </button>
+
+                      {stats && stats.failed > 0 && (
+                        <button
+                          type="button"
+                          className={s.secondary}
+                          disabled={queueBusy}
+                          onClick={() => void runRetryFailed()}
+                        >
+                          <RotateCcw size={15} />
+                          Retry failed ({stats.failed})
+                        </button>
+                      )}
+                    </div>
+
+                    {queueMsg && (
+                      <p role="status" className={s.okText}>
+                        <Check size={15} />
+                        {queueMsg}
+                      </p>
+                    )}
+                    {queueError && (
+                      <p role="alert" className={s.errText}>
+                        <AlertTriangle size={15} />
+                        {queueError}
+                      </p>
+                    )}
+                  </section>
+
+                  {/* 2. Archive AI */}
+                  <section className={s.section} aria-labelledby="sec-ai">
+                    <button
+                      type="button"
+                      className={s.disclosureBtn}
+                      aria-expanded={aiOpen}
+                      aria-controls="ai-panel"
+                      onClick={() => setAiOpen((v) => !v)}
+                    >
+                      <h2 id="sec-ai" className={s.sectionTitle}>
+                        <Sparkles size={16} /> Archive AI (@archive_ai_bot)
+                      </h2>
+                      {aiOpen ? <ChevronUp size={18} /> : <ChevronDown size={18} />}
+                    </button>
+
+                    {aiOpen && (
+                      <div id="ai-panel" className={s.form}>
+                        <div className={s.field}>
+                          <label htmlFor="llm-url" className={s.fieldLabel}>
+                            LLM API URL (OpenAI-compatible / Ollama)
+                          </label>
+                          <div className={s.inputRow}>
+                            <input
+                              id="llm-url"
+                              name="llmUrl"
+                              type="url"
+                              className={`input ${s.input}`}
+                              placeholder={
+                                llmEnv || "http://host.docker.internal:11434/v1"
+                              }
+                              value={llmUrl}
+                              onChange={(e) => {
+                                setLlmUrl(e.target.value);
+                                setLlmProbe(null);
+                                setSaveMsg("");
+                                setSaveError("");
+                              }}
+                              aria-describedby="llm-hint"
+                              spellCheck={false}
+                              autoComplete="off"
+                            />
+                            <button
+                              type="button"
+                              className={s.secondary}
+                              disabled={llmProbing}
+                              onClick={() => void testConnection("llm")}
+                            >
+                              {llmProbing ? "Testing…" : "Test"}
+                            </button>
+                          </div>
+                          {llmProbe && (
+                            <p
+                              role="status"
+                              className={llmProbe.ok ? s.okText : s.errText}
+                            >
+                              {llmProbe.ok ? (
+                                <Check size={15} />
+                              ) : (
+                                <AlertTriangle size={15} />
+                              )}
+                              {llmProbe.message}
+                            </p>
+                          )}
+                        </div>
+
+                        <div className={s.field} style={{ marginTop: 10 }}>
+                          <label htmlFor="llm-model" className={s.fieldLabel}>
+                            Model
+                          </label>
+                          <input
+                            id="llm-model"
+                            name="llmModel"
+                            type="text"
+                            className={`input ${s.input}`}
+                            placeholder="llama3.2 / qwen2.5 / gpt-4o-mini"
+                            value={llmModel}
+                            onChange={(e) => {
+                              setLlmModel(e.target.value);
+                              setSaveMsg("");
+                              setSaveError("");
+                            }}
+                            spellCheck={false}
+                            autoComplete="off"
+                          />
+                        </div>
+
+                        <div className={s.field} style={{ marginTop: 10 }}>
+                          <label htmlFor="llm-key" className={s.fieldLabel}>
+                            API Key (optional)
+                          </label>
+                          <div className={s.inputRow}>
+                            <div className={s.inputWrap}>
+                              <input
+                                id="llm-key"
+                                name="llmApiKey"
+                                type={showLlmKey ? "text" : "password"}
+                                className={`input ${s.input} ${s.inputWithToggle}`}
+                                placeholder={
+                                  keyDirty && llmApiKey === ""
+                                    ? "Will be removed on save"
+                                    : hasLlmApiKey
+                                      ? "Saved (enter to replace)"
+                                      : "sk-…"
+                                }
+                                value={llmApiKey}
+                                onChange={(e) => {
+                                  setLlmApiKey(e.target.value);
+                                  setKeyDirty(true);
+                                  setSaveMsg("");
+                                  setSaveError("");
+                                }}
+                                autoComplete="new-password"
+                              />
+                              <button
+                                type="button"
+                                className={s.inputToggle}
+                                aria-label={showLlmKey ? "Hide API key" : "Show API key"}
+                                onClick={() => setShowLlmKey((v) => !v)}
+                              >
+                                {showLlmKey ? <EyeOff size={18} /> : <Eye size={18} />}
+                              </button>
+                            </div>
+                            {hasLlmApiKey && !(keyDirty && llmApiKey === "") && (
+                              <button
+                                type="button"
+                                className={s.dangerBtn}
+                                onClick={() => {
+                                  setLlmApiKey("");
+                                  setKeyDirty(true);
+                                  setSaveMsg("");
+                                }}
+                              >
+                                <Trash2 size={15} />
+                                Remove
+                              </button>
+                            )}
+                          </div>
+                        </div>
+
+                        <p id="llm-hint" className={s.hint} style={{ marginTop: 8 }}>
+                          Optional. Without an external model, @archive_ai_bot still
+                          performs instant keyword and transcript search.
+                        </p>
+                      </div>
+                    )}
+                  </section>
+
+                  {/* 3. Translation */}
+                  <section className={s.section} aria-labelledby="sec-translation">
+                    <h2 id="sec-translation" className={s.sectionTitle}>
+                      <Languages size={16} /> Translation
+                    </h2>
+                    <div className={s.providerRow}>
+                      <div>
+                        <div className={s.providerName}>MyMemory</div>
+                        <div className={s.providerSub}>
+                          api.mymemory.translated.net
+                        </div>
+                      </div>
+                      <span className={s.badge}>Active</span>
+                    </div>
+                    <p className={s.hint}>
+                      Used for in-app message translation.
+                    </p>
+                  </section>
+
+                  {/* 4. Access Security */}
+                  <section className={s.section} aria-labelledby="sec-auth">
+                    <div className={s.sectionHead}>
+                      <h2 id="sec-auth" className={s.sectionTitle}>
+                        <LockKeyhole size={16} /> Access Security
+                      </h2>
+                      {basicAuthEnvLocked && (
+                        <span className={s.lockBadge}>
+                          <LockKeyhole size={13} /> Managed by env
+                        </span>
+                      )}
+                    </div>
+
+                    <label
+                      className={`${s.switchRow} ${basicAuthEnvLocked ? s.switchRowDisabled : ""}`}
+                    >
+                      <span id="basic-auth-label">Enable HTTP Basic Auth</span>
+                      <input
+                        type="checkbox"
+                        className={s.checkbox}
+                        checked={basicAuthEnabled}
+                        disabled={basicAuthEnvLocked}
+                        aria-labelledby="basic-auth-label"
+                        aria-describedby="basic-auth-hint"
+                        onChange={(e) => {
+                          setBasicAuthEnabled(e.target.checked);
+                          setSaveMsg("");
+                          setSaveError("");
+                        }}
+                      />
+                    </label>
+
+                    {(basicAuthEnabled || basicAuthEnvLocked) && (
+                      <>
+                        <div className={s.field}>
+                          <label htmlFor="basic-user" className={s.fieldLabel}>
+                            Username
+                          </label>
+                          <input
+                            id="basic-user"
+                            name="basicAuthUser"
+                            type="text"
+                            className={`input ${s.input}`}
+                            placeholder="admin"
+                            value={basicAuthUser}
+                            disabled={basicAuthEnvLocked}
+                            onChange={(e) => {
+                              setBasicAuthUser(e.target.value);
+                              setSaveMsg("");
+                              setSaveError("");
+                            }}
+                            autoComplete="username"
+                            spellCheck={false}
+                          />
+                        </div>
+
+                        <div className={s.field}>
+                          <label htmlFor="basic-pass" className={s.fieldLabel}>
+                            Password
+                          </label>
+                          <div className={s.inputRow}>
+                            <div className={s.inputWrap}>
+                              <input
+                                id="basic-pass"
+                                name="basicAuthPass"
+                                type={showBasicPass ? "text" : "password"}
+                                className={`input ${s.input} ${s.inputWithToggle}`}
+                                placeholder={
+                                  passDirty && basicAuthPass === ""
+                                    ? "Will be cleared on save"
+                                    : hasBasicAuthPass
+                                      ? "Saved (enter to replace)"
+                                      : "At least 8 characters"
+                                }
+                                value={basicAuthPass}
+                                disabled={basicAuthEnvLocked}
+                                onChange={(e) => {
+                                  setBasicAuthPass(e.target.value);
+                                  setPassDirty(true);
+                                  setSaveMsg("");
+                                  setSaveError("");
+                                }}
+                                autoComplete="new-password"
+                              />
+                              <button
+                                type="button"
+                                className={s.inputToggle}
+                                disabled={basicAuthEnvLocked}
+                                aria-label={
+                                  showBasicPass ? "Hide password" : "Show password"
+                                }
+                                onClick={() => setShowBasicPass((v) => !v)}
+                              >
+                                {showBasicPass ? <EyeOff size={18} /> : <Eye size={18} />}
+                              </button>
+                            </div>
+                            {hasBasicAuthPass &&
+                              !basicAuthEnvLocked &&
+                              !(passDirty && basicAuthPass === "") && (
+                                <button
+                                  type="button"
+                                  className={s.dangerBtn}
+                                  onClick={() => {
+                                    setBasicAuthPass("");
+                                    setPassDirty(true);
+                                    setSaveMsg("");
+                                  }}
+                                >
+                                  <Trash2 size={15} />
+                                  Remove
+                                </button>
+                              )}
+                          </div>
+                        </div>
+                      </>
+                    )}
+
+                    {authWillChange && (
+                      <p role="status" className={s.warnText}>
+                        <AlertTriangle size={15} />
+                        Saving will update HTTP Basic Auth and sign out existing
+                        sessions.
+                      </p>
+                    )}
+
+                    <p id="basic-auth-hint" className={s.hint}>
+                      {basicAuthEnvLocked
+                        ? "Managed via BASIC_AUTH_USER / BASIC_AUTH_PASS environment variables."
+                        : "Disabled by default. Passwords are stored securely hashed (Argon2id). Use HTTPS when exposing outside localhost."}
+                    </p>
+                  </section>
+
+                  {saveError && (
+                    <p role="alert" className={s.errText}>
+                      <AlertTriangle size={16} />
+                      {saveError}
+                    </p>
+                  )}
+                  {saveMsg && !isDirty && (
+                    <p role="status" className={s.okText}>
+                      <Check size={16} />
+                      {saveMsg}
+                    </p>
+                  )}
+                </form>
+              )}
             </div>
 
-            {loading ? (
-              <p className="storyStatus">Loading settings…</p>
-            ) : (
-              <form
-                className="credentials"
-                onSubmit={save}
-                style={{ padding: "0 16px 24px" }}
-              >
-                <label>
-                  Whisper API URL
-                  <input
-                    type="url"
-                    name="whisperUrl"
-                    placeholder={whisperEnv || "http://whisper:8080/inference"}
-                    value={whisperUrl}
-                    onChange={(e) => {
-                      setWhisperUrl(e.target.value);
-                      setStatus("");
-                    }}
-                    spellCheck={false}
-                    autoComplete="off"
-                  />
-                </label>
-                <small>
-                  Leave empty to use default
-                  {whisperEnv ? ` (${whisperEnv})` : " (disabled)"}.
-                </small>
-
-                <label
-                  style={{
-                    marginTop: 14,
-                    display: "flex",
-                    flexDirection: "row",
-                    alignItems: "center",
-                    gap: 10,
-                    cursor: "pointer",
-                  }}
-                >
-                  <input
-                    type="checkbox"
-                    checked={autoTranscribe}
-                    onChange={(e) => {
-                      setAutoTranscribe(e.target.checked);
-                      setStatus("");
-                    }}
-                    style={{ width: 18, height: 18, margin: 0 }}
-                  />
-                  <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-                    <Mic size={16} />
-                    Auto-transcribe all voice &amp; video messages
-                  </span>
-                </label>
-                {stats && (() => {
-                  const total =
-                    stats.done + stats.queued + stats.pending + stats.failed;
-                  const pct = (n: number) =>
-                    total > 0 ? `${(n / total) * 100}%` : "0%";
-                  const donePct =
-                    total > 0 ? Math.round((stats.done / total) * 100) : 0;
-                  const legend = [
-                    { label: "Done", count: stats.done, color: "#2ecc71" },
-                    { label: "Queued", count: stats.queued, color: "#3390ec" },
-                    { label: "Failed", count: stats.failed, color: "#e53935" },
-                    {
-                      label: "Pending",
-                      count: stats.pending,
-                      color: "var(--muted, #8e98a4)",
-                    },
-                  ];
-                  return (
-                    <div
-                      style={{
-                        marginTop: 6,
-                        display: "flex",
-                        flexDirection: "column",
-                        gap: 6,
-                      }}
-                    >
-                      <div
-                        style={{
-                          display: "flex",
-                          justifyContent: "space-between",
-                          alignItems: "center",
-                          fontSize: "0.82rem",
-                        }}
-                      >
-                        <span style={{ fontWeight: 600 }}>
-                          {stats.queued > 0
-                            ? "Transcribing…"
-                            : total > 0 && stats.done === total
-                              ? "All transcribed"
-                              : "Transcription progress"}
-                        </span>
-                        <span style={{ opacity: 0.75, fontVariantNumeric: "tabular-nums" }}>
-                          {stats.done} / {total} ({donePct}%)
-                        </span>
-                      </div>
-                      <div
-                        style={{
-                          width: "100%",
-                          height: 8,
-                          borderRadius: 999,
-                          background: "var(--edge)",
-                          overflow: "hidden",
-                          display: "flex",
-                          gap: 1,
-                        }}
-                      >
-                        {stats.done > 0 && (
-                          <div
-                            title={`Done: ${stats.done}`}
-                            style={{
-                              width: pct(stats.done),
-                              background: "#2ecc71",
-                              transition: "width 0.4s ease",
-                            }}
-                          />
-                        )}
-                        {stats.queued > 0 && (
-                          <div
-                            title={`Queued: ${stats.queued}`}
-                            style={{
-                              width: pct(stats.queued),
-                              background: "#3390ec",
-                              transition: "width 0.4s ease",
-                            }}
-                          />
-                        )}
-                        {stats.failed > 0 && (
-                          <div
-                            title={`Failed: ${stats.failed}`}
-                            style={{
-                              width: pct(stats.failed),
-                              background: "#e53935",
-                              transition: "width 0.4s ease",
-                            }}
-                          />
-                        )}
-                      </div>
-                      <div
-                        style={{
-                          display: "flex",
-                          flexWrap: "wrap",
-                          gap: "6px 12px",
-                          fontSize: "0.78rem",
-                        }}
-                      >
-                        {legend.map((item) => (
-                          <span
-                            key={item.label}
-                            style={{
-                              display: "inline-flex",
-                              alignItems: "center",
-                              gap: 5,
-                              opacity: item.count > 0 ? 1 : 0.45,
-                              fontVariantNumeric: "tabular-nums",
-                            }}
-                          >
-                            <span
-                              style={{
-                                width: 8,
-                                height: 8,
-                                borderRadius: "50%",
-                                background: item.color,
-                                display: "inline-block",
-                              }}
-                            />
-                            {item.label} <b>{item.count}</b>
-                          </span>
-                        ))}
-                      </div>
-                    </div>
-                  );
-                })()}
+            {!loading && !loadError && isDirty && (
+              <div className={s.stickyBar}>
                 <button
                   type="button"
-                  disabled={queueBusy}
-                  onClick={transcribeAll}
-                  style={{
-                    marginTop: 6,
-                    padding: "8px 12px",
-                    borderRadius: 10,
-                    border: "1px solid var(--edge)",
-                    background: "var(--hover)",
-                    color: "var(--ink)",
-                    fontSize: "0.9rem",
-                    cursor: "pointer",
-                  }}
+                  className={s.secondary}
+                  disabled={busy}
+                  onClick={discardChanges}
                 >
-                  {queueBusy ? "Queueing…" : "Transcribe all pending now"}
+                  Discard
                 </button>
-
-                <div
-                  style={{
-                    marginTop: 18,
-                    paddingTop: 14,
-                    borderTop: "1px solid var(--edge)",
-                    display: "flex",
-                    flexDirection: "column",
-                    gap: 8,
-                  }}
+                <button
+                  type="button"
+                  className={`primary ${s.savePrimary}`}
+                  disabled={busy}
+                  aria-busy={busy}
+                  onClick={() => void save()}
                 >
-                  <b
-                    style={{
-                      display: "inline-flex",
-                      alignItems: "center",
-                      gap: 6,
-                      fontSize: "0.95rem",
-                    }}
-                  >
-                    <Sparkles size={16} /> Archive AI (@archive_ai_bot)
-                  </b>
-                  <label>
-                    LLM API URL (OpenAI-compatible / Ollama)
-                    <input
-                      type="url"
-                      name="llmUrl"
-                      placeholder={llmEnv || "http://host.docker.internal:11434/v1"}
-                      value={llmUrl}
-                      onChange={(e) => {
-                        setLlmUrl(e.target.value);
-                        setStatus("");
-                      }}
-                      spellCheck={false}
-                      autoComplete="off"
-                    />
-                  </label>
-                  <label>
-                    Model
-                    <input
-                      type="text"
-                      name="llmModel"
-                      placeholder="llama3.2 / qwen2.5 / gpt-4o-mini"
-                      value={llmModel}
-                      onChange={(e) => {
-                        setLlmModel(e.target.value);
-                        setStatus("");
-                      }}
-                      spellCheck={false}
-                      autoComplete="off"
-                    />
-                  </label>
-                  <label>
-                    API Key (optional)
-                    <input
-                      type="password"
-                      name="llmApiKey"
-                      placeholder={hasLlmApiKey ? "•••••••• (saved)" : "sk-..."}
-                      value={llmApiKey}
-                      onChange={(e) => {
-                        setLlmApiKey(e.target.value);
-                        setKeyDirty(true);
-                        setStatus("");
-                      }}
-                      autoComplete="new-password"
-                    />
-                  </label>
-                  <small>
-                    Leave LLM URL empty to use instant FTS5 + Whisper search
-                    without an external model.
-                  </small>
-                </div>
-
-                <label style={{ marginTop: 14 }}>
-                  Translator
-                  <select
-                    name="translator"
-                    value={translator}
-                    onChange={(e) => {
-                      setTranslator(e.target.value);
-                      setStatus("");
-                    }}
-                    style={{
-                      width: "100%",
-                      padding: "10px 12px",
-                      borderRadius: 10,
-                      border: "1px solid var(--edge)",
-                      background: "var(--hover)",
-                      color: "var(--ink)",
-                      fontSize: "0.95rem",
-                    }}
-                  >
-                    <option value="mymemory">
-                      MyMemory (api.mymemory.translated.net)
-                    </option>
-                  </select>
-                </label>
-                <small>
-                  Used for translating messages inside Telegram Web via{" "}
-                  <code>messages.translateText</code>.
-                </small>
-
-                <div
-                  style={{
-                    marginTop: 18,
-                    paddingTop: 14,
-                    borderTop: "1px solid var(--edge)",
-                    display: "flex",
-                    flexDirection: "column",
-                    gap: 8,
-                  }}
-                >
-                  <b
-                    style={{
-                      display: "inline-flex",
-                      alignItems: "center",
-                      gap: 6,
-                      fontSize: "0.95rem",
-                    }}
-                  >
-                    <LockKeyhole size={16} /> HTTP Basic Auth
-                  </b>
-                  <label
-                    style={{
-                      display: "flex",
-                      flexDirection: "row",
-                      alignItems: "center",
-                      gap: 10,
-                      cursor: basicAuthEnvLocked ? "not-allowed" : "pointer",
-                    }}
-                  >
-                    <input
-                      type="checkbox"
-                      checked={basicAuthEnabled}
-                      disabled={basicAuthEnvLocked}
-                      onChange={(e) => {
-                        setBasicAuthEnabled(e.target.checked);
-                        setStatus("");
-                      }}
-                      style={{ width: 18, height: 18, margin: 0 }}
-                    />
-                    <span>Enable HTTP Basic Auth</span>
-                  </label>
-                  <label>
-                    Username
-                    <input
-                      type="text"
-                      name="basicAuthUser"
-                      placeholder="admin"
-                      value={basicAuthUser}
-                      disabled={basicAuthEnvLocked}
-                      onChange={(e) => {
-                        setBasicAuthUser(e.target.value);
-                        setStatus("");
-                      }}
-                      autoComplete="off"
-                      spellCheck={false}
-                    />
-                  </label>
-                  <label>
-                    Password
-                    <input
-                      type="password"
-                      name="basicAuthPass"
-                      minLength={passDirty && basicAuthPass.length > 0 ? 8 : undefined}
-                      placeholder={
-                        hasBasicAuthPass
-                          ? "•••••••• (saved)"
-                          : "Choose a password (8+ characters)"
-                      }
-                      value={basicAuthPass}
-                      disabled={basicAuthEnvLocked}
-                      onChange={(e) => {
-                        setBasicAuthPass(e.target.value);
-                        setPassDirty(true);
-                        setStatus("");
-                      }}
-                      autoComplete="new-password"
-                    />
-                  </label>
-                  <small>
-                    {basicAuthEnvLocked
-                      ? "Managed via BASIC_AUTH_USER / BASIC_AUTH_PASS environment variables."
-                      : "Disabled by default. Minimum 8 characters, stored hashed with Argon2id; changing credentials revokes existing sessions. Always use HTTPS behind a reverse proxy when exposing outside localhost."}
-                  </small>
-                </div>
-
-                {error && (
-                  <p role="alert" className="error">
-                    {error}
-                  </p>
-                )}
-                {status && (
-                  <p
-                    role="status"
-                    style={{
-                      color: "#218848",
-                      fontSize: "0.9rem",
-                      display: "flex",
-                      alignItems: "center",
-                      gap: 6,
-                      margin: 0,
-                    }}
-                  >
-                    <Check size={16} /> {status}
-                  </p>
-                )}
-
-                <button disabled={busy} className="primary" style={{ marginTop: 8 }}>
                   <Save size={18} />
                   {busy ? "Saving…" : "Save settings"}
                 </button>
-              </form>
+              </div>
             )}
           </div>
         </div>

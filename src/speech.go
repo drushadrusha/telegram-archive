@@ -67,6 +67,21 @@ on conflict(hash) do update set state='queued' where state='failed'`)
 	return int(n)
 }
 
+func retryFailedTranscripts() int {
+	res, err := db.Exec(`update transcripts set state='queued' where state='failed'`)
+	if err != nil {
+		return 0
+	}
+	n, _ := res.RowsAffected()
+	if n > 0 && whisperEnabled() {
+		select {
+		case speechWake <- struct{}{}:
+		default:
+		}
+	}
+	return int(n)
+}
+
 const speechSchema = `BEGIN;
 CREATE TABLE transcripts(hash TEXT PRIMARY KEY,state TEXT NOT NULL,text TEXT NOT NULL DEFAULT '');
 CREATE VIRTUAL TABLE speech_search USING fts5(text,content='transcripts',content_rowid='rowid');

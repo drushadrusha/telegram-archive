@@ -322,6 +322,64 @@ func handler(w http.ResponseWriter, r *http.Request) {
 		case "/api/speech/enqueue-all":
 			queued := enqueueAllUntranscribed()
 			out = M{"queued": queued, "stats": speechStats()}
+		case "/api/speech/retry-failed":
+			queued := retryFailedTranscripts()
+			out = M{"queued": queued, "stats": speechStats()}
+		case "/api/settings/test-connection":
+			target := strings.TrimSpace(b.Value)
+			if target == "" {
+				if b.Key == "whisper" {
+					target = whisperEndpoint()
+				} else if b.Key == "llm" {
+					target = llmEndpoint()
+				}
+			}
+			if target == "" {
+				out = M{"ok": false, "message": "No URL configured."}
+				break
+			}
+			if err := validateExternalURL(target); err != nil {
+				out = M{"ok": false, "message": err.Error()}
+				break
+			}
+			start := time.Now()
+			probeURL := target
+			if b.Key == "llm" {
+				trimmed := strings.TrimRight(target, "/")
+				if strings.HasSuffix(trimmed, "/chat/completions") {
+					probeURL = strings.TrimSuffix(trimmed, "/chat/completions") + "/models"
+				} else if strings.HasSuffix(trimmed, "/v1") {
+					probeURL = trimmed + "/models"
+				} else {
+					probeURL = trimmed + "/v1/models"
+				}
+			} else if b.Key == "whisper" && strings.HasSuffix(strings.TrimRight(target, "/"), "/inference") {
+				probeURL = strings.TrimSuffix(strings.TrimRight(target, "/"), "/inference") + "/"
+			}
+			req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, probeURL, nil)
+			if err != nil {
+				out = M{"ok": false, "message": err.Error()}
+				break
+			}
+			if b.Key == "llm" {
+				if key := llmAPIKey(); key != "" {
+					req.Header.Set("Authorization", "Bearer "+key)
+				}
+			}
+			resp, err := safeExternalHTTPClient(5 * time.Second).Do(req)
+			ms := time.Since(start).Milliseconds()
+			if err != nil {
+				out = M{"ok": false, "latencyMs": ms, "message": err.Error()}
+				break
+			}
+			_ = resp.Body.Close()
+			ok := resp.StatusCode >= 200 && resp.StatusCode < 500
+			out = M{
+				"ok":        ok,
+				"status":    resp.StatusCode,
+				"latencyMs": ms,
+				"message":   fmt.Sprintf("HTTP %d (%d ms)", resp.StatusCode, ms),
+			}
 		case "/api/auth/login", "/api/auth/password", "/api/auth/setup":
 			login(w, r, b)
 		case "/api/auth/logout":
