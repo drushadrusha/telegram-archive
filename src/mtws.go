@@ -298,6 +298,18 @@ func (w *wsArchiveRPC) OnMessage(s *tgtest.Server, r *tgtest.Request) (err error
 			return s.SendResult(r, legacyDialogs{res})
 		}
 		result = res
+	case tg.MessagesGetForumTopicsRequestTypeID:
+		var q tg.MessagesGetForumTopicsRequest
+		if q.Decode(r.Buf) != nil {
+			return tgerr.New(400, "BAD_REQUEST")
+		}
+		result, e = a.forumTopics(q)
+	case tg.MessagesGetForumTopicsByIDRequestTypeID:
+		var q tg.MessagesGetForumTopicsByIDRequest
+		if q.Decode(r.Buf) != nil {
+			return tgerr.New(400, "BAD_REQUEST")
+		}
+		result, e = a.forumTopicsByID(q)
 	case tg.MessagesGetHistoryRequestTypeID:
 		var q tg.MessagesGetHistoryRequest
 		if q.Decode(r.Buf) != nil {

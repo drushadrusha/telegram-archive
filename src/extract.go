@@ -211,6 +211,20 @@ func (m *Message) media(media tg.MessageMediaClass) {
 				m.Unavailable = true
 			}
 		}
+	case *tg.MessageMediaToDo:
+		var items []string
+		if t.Todo.Title.Text != "" {
+			items = append(items, t.Todo.Title.Text)
+		}
+		for _, item := range t.Todo.List {
+			if item.Title.Text != "" {
+				items = append(items, "☐ "+item.Title.Text)
+			}
+		}
+		m.Info = strings.Join(items, "\n")
+		if m.Info == "" {
+			m.Info = "Checklist"
+		}
 	default:
 		m.Info = media.TypeName()
 		m.Unavailable = true

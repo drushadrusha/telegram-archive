@@ -275,7 +275,7 @@ func (e *wireEntities) add(a *archiveRPC, key, title, kind string) {
 	case *tg.PeerChat:
 		e.chats = append(e.chats, &tg.Chat{ID: p.ChatID, Title: title, DefaultBannedRights: tg.ChatBannedRights{SendMessages: true, SendMedia: true, InviteUsers: true, ChangeInfo: true, PinMessages: true}, Photo: a.chatPhoto(key), ParticipantsCount: members, Version: 1})
 	case *tg.PeerChannel:
-		e.chats = append(e.chats, &tg.Channel{ID: p.ChannelID, AccessHash: p.ChannelID, Title: title, DefaultBannedRights: tg.ChatBannedRights{SendMessages: true, SendMedia: true, InviteUsers: true, ChangeInfo: true, PinMessages: true}, Photo: a.chatPhoto(key), ParticipantsCount: members, Broadcast: kind == "Channel", Megagroup: kind != "Channel"})
+		e.chats = append(e.chats, &tg.Channel{ID: p.ChannelID, AccessHash: p.ChannelID, Title: title, DefaultBannedRights: tg.ChatBannedRights{SendMessages: true, SendMedia: true, InviteUsers: true, ChangeInfo: true, PinMessages: true}, Photo: a.chatPhoto(key), ParticipantsCount: members, Broadcast: kind == "Channel", Megagroup: kind != "Channel", Forum: kind != "Channel" && a.isForum(key)})
 	}
 }
 func (a *archiveRPC) dialogs(q tg.MessagesGetDialogsRequest) (bin.Encoder, error) {

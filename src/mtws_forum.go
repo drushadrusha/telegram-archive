@@ -1,0 +1,135 @@
+package main
+
+import (
+	"encoding/json"
+	"strings"
+
+	"github.com/gotd/td/tg"
+	"github.com/gotd/td/tgerr"
+)
+
+func (a *archiveRPC) isForum(key string) bool {
+	if !strings.HasPrefix(key, "c") {
+		return false
+	}
+	var exists int
+	_ = a.archive.QueryRow(`select exists(select 1 from messages where chat=? and json_extract(body,'$.Service')='TopicCreate')`, key).Scan(&exists)
+	return exists == 1
+}
+
+func (a *archiveRPC) buildForumTopics(key string, onlyIDs map[int]bool, query string, limit int) (*tg.MessagesForumTopics, error) {
+	var title, kind string
+	if key == "" || a.archive.QueryRow("select title, kind from chats where id=? and archived=1", key).Scan(&title, &kind) != nil {
+		return nil, tgerr.New(400, "PEER_ID_INVALID")
+	}
+	if limit <= 0 || limit > 100 {
+		limit = 100
+	}
+	q := strings.ToLower(strings.TrimSpace(query))
+	peer := wirePeer(key)
+	var entities wireEntities
+	entities.add(a, key, title, kind)
+
+	res := &tg.MessagesForumTopics{}
+	rows, err := a.archive.Query(`
+		select id, date, coalesce(json_extract(body,'$.Info'),''), coalesce(json_extract(body,'$.Sender'),'')
+		from messages
+		where chat=? and json_extract(body,'$.Service')='TopicCreate'
+		order by date desc, id desc`, key)
+	if err != nil {
+		return nil, err
+	}
+	type topicRow struct {
+		id     int
+		date   int
+		title  string
+		sender string
+	}
+	var defs []topicRow
+	for rows.Next() {
+		var tr topicRow
+		if err := rows.Scan(&tr.id, &tr.date, &tr.title, &tr.sender); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		defs = append(defs, tr)
+	}
+	rows.Close()
+
+	// Check if there are messages outside any named topic (General topic id=1).
+	var genCount int
+	_ = a.archive.QueryRow(`select count(*) from messages where chat=? and coalesce(json_extract(body,'$.Topic'),0) in (0,1)`, key).Scan(&genCount)
+	if genCount > 0 {
+		defs = append(defs, topicRow{id: 1, date: 0, title: "General"})
+	}
+
+	seenMsg := map[int]bool{}
+	for _, d := range defs {
+		if len(onlyIDs) > 0 && !onlyIDs[d.id] {
+			continue
+		}
+		if q != "" && !strings.Contains(strings.ToLower(d.title), q) {
+			continue
+		}
+		var topID, topDate int
+		var topBody string
+		var topRaw []byte
+		if d.id == 1 {
+			_ = a.archive.QueryRow(`select id, date, coalesce(body,''), raw from messages where chat=? and coalesce(json_extract(body,'$.Topic'),0) in (0,1) order by id desc limit 1`, key).Scan(&topID, &topDate, &topBody, &topRaw)
+		} else {
+			_ = a.archive.QueryRow(`select id, date, coalesce(body,''), raw from messages where chat=? and (id=?1 or json_extract(body,'$.Topic')=?1) order by id desc limit 1`, key, d.id).Scan(&topID, &topDate, &topBody, &topRaw)
+		}
+		if topID == 0 {
+			topID = d.id
+			topDate = d.date
+		}
+		fromPeer := wirePeer(d.sender)
+		if fromPeer == nil {
+			fromPeer = peer
+		}
+		topicTitle := d.title
+		if topicTitle == "" {
+			topicTitle = "Topic"
+		}
+		topic := &tg.ForumTopic{
+			ID:              d.id,
+			Date:            d.date,
+			Peer:            peer,
+			Title:           topicTitle,
+			IconColor:       0x6FB9F0,
+			TopMessage:      topID,
+			ReadInboxMaxID:  topID,
+			ReadOutboxMaxID: topID,
+			FromID:          fromPeer,
+			NotifySettings:  tg.PeerNotifySettings{},
+		}
+		res.Topics = append(res.Topics, topic)
+		if topID > 0 && !seenMsg[topID] && topBody != "" {
+			var m Message
+			if json.Unmarshal([]byte(topBody), &m) == nil {
+				entities.add(a, m.Sender, m.Author, "")
+				res.Messages = append(res.Messages, a.wireMessage(key, m, topRaw))
+				seenMsg[topID] = true
+			}
+		}
+		if len(res.Topics) >= limit {
+			break
+		}
+	}
+	res.Count = len(res.Topics)
+	res.Chats = entities.chats
+	res.Users = entities.users
+	return res, nil
+}
+
+func (a *archiveRPC) forumTopics(q tg.MessagesGetForumTopicsRequest) (*tg.MessagesForumTopics, error) {
+	return a.buildForumTopics(a.peerKey(q.Peer), nil, q.Q, q.Limit)
+}
+
+func (a *archiveRPC) forumTopicsByID(q tg.MessagesGetForumTopicsByIDRequest) (*tg.MessagesForumTopics, error) {
+	only := make(map[int]bool, len(q.Topics))
+	for _, id := range q.Topics {
+		only[id] = true
+	}
+	return a.buildForumTopics(a.peerKey(q.Peer), only, "", len(q.Topics))
+}
