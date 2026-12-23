@@ -944,6 +944,7 @@ func (w *wsArchiveRPC) OnMessage(s *tgtest.Server, r *tgtest.Request) (err error
 				archiveBotUser(archiveBotID),
 				archiveBotUser(storyBotID),
 				archiveBotUser(settingsBotID),
+				archiveBotUser(aiBotID),
 			},
 		}
 	case tg.MessagesTranslateTextRequestTypeID:
