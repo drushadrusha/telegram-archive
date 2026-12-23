@@ -235,14 +235,10 @@ export function SettingsApp() {
                   return (
                     <div
                       style={{
-                        marginTop: 8,
-                        padding: "10px 12px",
-                        borderRadius: 12,
-                        background: "var(--hover)",
-                        border: "1px solid var(--edge)",
+                        marginTop: 6,
                         display: "flex",
                         flexDirection: "column",
-                        gap: 8,
+                        gap: 6,
                       }}
                     >
                       <div
