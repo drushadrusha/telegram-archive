@@ -943,6 +943,13 @@ func (w *wsArchiveRPC) OnMessage(s *tgtest.Server, r *tgtest.Request) (err error
 		result = &tg.MessagesAffectedMessages{Pts: 1, PtsCount: 0}
 	case tg.MessagesReadDiscussionRequestTypeID:
 		result = &tg.BoolTrue{}
+	case tg.UpdatesGetChannelDifferenceRequestTypeID:
+		result = &tg.UpdatesChannelDifferenceEmpty{Final: true, Pts: 1}
+	case tg.MessagesGetMessagesReactionsRequestTypeID:
+		sess.mu.Lock()
+		seq := max(1, sess.seq)
+		sess.mu.Unlock()
+		result = &tg.Updates{Date: now, Seq: seq}
 	case tg.ChannelsGetChannelRecommendationsRequestTypeID:
 		result = &tg.MessagesChats{}
 	case tg.AccountGetPrivacyRequestTypeID:

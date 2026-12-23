@@ -157,13 +157,16 @@ func (a *archiveRPC) buildForumTopics(key string, onlyIDs map[int]bool, query st
 		var topBody string
 		var topRaw []byte
 		if d.id == 1 {
-			_ = a.archive.QueryRow(`select id, date, coalesce(body,''), raw from messages where chat=? and coalesce(json_extract(body,'$.Topic'),0) in (0,1) order by id desc limit 1`, key).Scan(&topID, &topDate, &topBody, &topRaw)
+			_ = a.archive.QueryRow(`select id, date, coalesce(body,''), raw from messages where chat=?1 and coalesce(json_extract(body,'$.Topic'),0) in (0,1) order by id desc limit 1`, key).Scan(&topID, &topDate, &topBody, &topRaw)
 		} else {
-			_ = a.archive.QueryRow(`select id, date, coalesce(body,''), raw from messages where chat=? and (id=?1 or json_extract(body,'$.Topic')=?1) order by id desc limit 1`, key, d.id).Scan(&topID, &topDate, &topBody, &topRaw)
+			_ = a.archive.QueryRow(`select id, date, coalesce(body,''), raw from messages where chat=?1 and (id=?2 or json_extract(body,'$.Topic')=?2) order by id desc limit 1`, key, d.id).Scan(&topID, &topDate, &topBody, &topRaw)
 		}
 		if topID == 0 {
 			topID = d.id
 			topDate = d.date
+		}
+		if d.date == 0 {
+			d.date = topDate
 		}
 		fromPeer := wirePeer(d.sender)
 		if fromPeer == nil {
