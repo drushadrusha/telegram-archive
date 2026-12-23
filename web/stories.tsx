@@ -1,7 +1,7 @@
 import { emojiText } from "./emoji";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Check, Play, X } from "lucide-react";
-import { api, base } from "./api";
+import { api, base, miniAppAuthHeaders } from "./api";
 import {
   useTelegramBackButton,
   useTelegramMainButton,
@@ -69,6 +69,7 @@ function Preview({
     async function load() {
       const res = await fetch(base + "stories/preview?id=" + story.id, {
         signal: controller.signal,
+        headers: miniAppAuthHeaders(),
       });
       if (!res.ok) throw Error(await res.text());
       const blob = await res.blob();

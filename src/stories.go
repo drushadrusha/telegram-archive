@@ -4,6 +4,7 @@ import (
 	"context"
 	"github.com/gotd/td/bin"
 	"github.com/gotd/td/telegram"
+	"log"
 	"net/http"
 	"strconv"
 	"sync"
@@ -144,8 +145,8 @@ func previewStory(w http.ResponseWriter, r *http.Request, id int) {
 		w.Header().Set("Content-Length", strconv.FormatInt(asset.Size, 10))
 	}
 	_, err = c.DownloadVia(inv, asset.loc).WithThreads(1).WithSize(asset.Size).Stream(ctx, w)
-	if err != nil {
-		return
+	if err != nil && ctx.Err() == nil {
+		log.Printf("story preview stream failed (id=%d): %v", id, err)
 	}
 }
 func archiveSelectedStory(ctx context.Context, id int) {

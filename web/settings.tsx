@@ -2,8 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   AlertTriangle,
   Check,
-  ChevronDown,
-  ChevronUp,
+  ChevronRight,
   Eye,
   EyeOff,
   Languages,
@@ -14,7 +13,6 @@ import {
   Save,
   Sparkles,
   Trash2,
-  X,
 } from "lucide-react";
 import { api, setMiniAppAuthToken } from "./api";
 import { Loading } from "./loading";
@@ -60,10 +58,15 @@ type Snapshot = {
 };
 
 type ProbeState = { ok: boolean; message: string } | null;
+type Section = null | "transcription" | "ai" | "translation" | "security";
 
 export function SettingsApp() {
   useTelegramWebAppTheme();
-  useTelegramBackButton(telegramClose);
+  const [section, setSection] = useState<Section>(null);
+  useTelegramBackButton(() => {
+    if (section !== null) setSection(null);
+    else telegramClose();
+  });
 
   const [wallpaper] = useState(readWallpaper);
   const [loading, setLoading] = useState(true);
@@ -82,7 +85,6 @@ export function SettingsApp() {
   const [hasLlmApiKey, setHasLlmApiKey] = useState(false);
   const [keyDirty, setKeyDirty] = useState(false);
   const [showLlmKey, setShowLlmKey] = useState(false);
-  const [aiOpen, setAiOpen] = useState(false);
 
   const [basicAuthEnabled, setBasicAuthEnabled] = useState(false);
   const [basicAuthUser, setBasicAuthUser] = useState("");
@@ -132,7 +134,6 @@ export function SettingsApp() {
     setHasLlmApiKey(Boolean(res.hasLlmApiKey));
     setKeyDirty(false);
     setLlmApiKey("");
-    setAiOpen(Boolean(snap.llmUrl || snap.llmModel || res.hasLlmApiKey || res.llmEnv));
     setBasicAuthEnabled(snap.basicAuthEnabled);
     setBasicAuthUser(snap.basicAuthUser);
     setHasBasicAuthPass(Boolean(res.hasBasicAuthPass));
@@ -402,19 +403,6 @@ export function SettingsApp() {
       <div className="importerShell">
         <div className="importerPanel">
           <div className={s.shell}>
-            <header className={s.header}>
-              <h1 className={s.headerTitle}>Settings</h1>
-              <span className={s.headerSpacer} />
-              <button
-                type="button"
-                className={s.iconBtn}
-                onClick={telegramClose}
-                aria-label="Close settings"
-              >
-                <X size={20} />
-              </button>
-            </header>
-
             <div className={s.scroll}>
               {loading ? (
                 <div role="status" aria-live="polite">
@@ -443,15 +431,81 @@ export function SettingsApp() {
                     void save();
                   }}
                 >
-                  <p className={s.intro}>
-                    Configure transcription, AI search, translation, and access security.
-                  </p>
+                  {section === null && (
+                    <div className={s.menuCard} role="navigation" aria-label="Settings sections">
+                      <button
+                        type="button"
+                        className={s.menuRow}
+                        onClick={() => setSection("transcription")}
+                      >
+                        <span className={`${s.iconBadge} ${s.iconRed}`} aria-hidden="true">
+                          <Mic size={16} />
+                        </span>
+                        <span className={s.menuLabel}>Transcription</span>
+                        <span className={s.menuValue}>
+                          {stats && total > 0
+                            ? `${stats.done}/${total}`
+                            : autoTranscribe
+                              ? "Auto"
+                              : "Off"}
+                        </span>
+                        <ChevronRight size={18} className={s.menuChevron} />
+                      </button>
+
+                      <button
+                        type="button"
+                        className={s.menuRow}
+                        onClick={() => setSection("ai")}
+                      >
+                        <span className={`${s.iconBadge} ${s.iconPurple}`} aria-hidden="true">
+                          <Sparkles size={16} />
+                        </span>
+                        <span className={s.menuLabel}>Archive AI</span>
+                        <span className={s.menuValue}>
+                          {llmUrl || llmEnv ? "Connected" : "Search only"}
+                        </span>
+                        <ChevronRight size={18} className={s.menuChevron} />
+                      </button>
+
+                      <button
+                        type="button"
+                        className={s.menuRow}
+                        onClick={() => setSection("translation")}
+                      >
+                        <span className={`${s.iconBadge} ${s.iconBlue}`} aria-hidden="true">
+                          <Languages size={16} />
+                        </span>
+                        <span className={s.menuLabel}>Translation</span>
+                        <span className={s.menuValue}>MyMemory</span>
+                        <ChevronRight size={18} className={s.menuChevron} />
+                      </button>
+
+                      <button
+                        type="button"
+                        className={s.menuRow}
+                        onClick={() => setSection("security")}
+                      >
+                        <span className={`${s.iconBadge} ${s.iconGray}`} aria-hidden="true">
+                          <LockKeyhole size={16} />
+                        </span>
+                        <span className={s.menuLabel}>Access Security</span>
+                        <span className={s.menuValue}>
+                          {basicAuthEnabled || basicAuthEnvLocked ? "On" : "Off"}
+                        </span>
+                        <ChevronRight size={18} className={s.menuChevron} />
+                      </button>
+                    </div>
+                  )}
 
                   {/* 1. Transcription */}
+                  {section === "transcription" && (
                   <section className={s.section} aria-labelledby="sec-whisper">
                     <div className={s.sectionHead}>
                       <h2 id="sec-whisper" className={s.sectionTitle}>
-                        <Mic size={16} /> Transcription
+                        <span className={`${s.iconBadge} ${s.iconRed}`} aria-hidden="true">
+                          <Mic size={16} />
+                        </span>
+                        Transcription
                       </h2>
                     </div>
 
@@ -681,24 +735,21 @@ export function SettingsApp() {
                       </p>
                     )}
                   </section>
+                  )}
 
                   {/* 2. Archive AI */}
+                  {section === "ai" && (
                   <section className={s.section} aria-labelledby="sec-ai">
-                    <button
-                      type="button"
-                      className={s.disclosureBtn}
-                      aria-expanded={aiOpen}
-                      aria-controls="ai-panel"
-                      onClick={() => setAiOpen((v) => !v)}
-                    >
+                    <div className={s.sectionHead}>
                       <h2 id="sec-ai" className={s.sectionTitle}>
-                        <Sparkles size={16} /> Archive AI (@archive_ai_bot)
+                        <span className={`${s.iconBadge} ${s.iconPurple}`} aria-hidden="true">
+                          <Sparkles size={16} />
+                        </span>
+                        Archive AI (@archive_ai_bot)
                       </h2>
-                      {aiOpen ? <ChevronUp size={18} /> : <ChevronDown size={18} />}
-                    </button>
+                    </div>
 
-                    {aiOpen && (
-                      <div id="ai-panel" className={s.form}>
+                    <div id="ai-panel" className={s.form}>
                         <div className={s.field}>
                           <label htmlFor="llm-url" className={s.fieldLabel}>
                             LLM API URL (OpenAI-compatible / Ollama)
@@ -821,18 +872,22 @@ export function SettingsApp() {
                           </div>
                         </div>
 
-                        <p id="llm-hint" className={s.hint} style={{ marginTop: 8 }}>
+                        <p id="llm-hint" className={s.hint}>
                           Optional. Without an external model, @archive_ai_bot still
                           performs instant keyword and transcript search.
                         </p>
                       </div>
-                    )}
                   </section>
+                  )}
 
                   {/* 3. Translation */}
+                  {section === "translation" && (
                   <section className={s.section} aria-labelledby="sec-translation">
                     <h2 id="sec-translation" className={s.sectionTitle}>
-                      <Languages size={16} /> Translation
+                      <span className={`${s.iconBadge} ${s.iconBlue}`} aria-hidden="true">
+                        <Languages size={16} />
+                      </span>
+                      Translation
                     </h2>
                     <div className={s.providerRow}>
                       <div>
@@ -847,12 +902,17 @@ export function SettingsApp() {
                       Used for in-app message translation.
                     </p>
                   </section>
+                  )}
 
                   {/* 4. Access Security */}
+                  {section === "security" && (
                   <section className={s.section} aria-labelledby="sec-auth">
                     <div className={s.sectionHead}>
                       <h2 id="sec-auth" className={s.sectionTitle}>
-                        <LockKeyhole size={16} /> Access Security
+                        <span className={`${s.iconBadge} ${s.iconGray}`} aria-hidden="true">
+                          <LockKeyhole size={16} />
+                        </span>
+                        Access Security
                       </h2>
                       {basicAuthEnvLocked && (
                         <span className={s.lockBadge}>
@@ -979,6 +1039,7 @@ export function SettingsApp() {
                         : "Disabled by default. Passwords are stored securely hashed (Argon2id). Use HTTPS when exposing outside localhost."}
                     </p>
                   </section>
+                  )}
 
                   {saveError && (
                     <p role="alert" className={s.errText}>

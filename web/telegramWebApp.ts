@@ -3,9 +3,12 @@ import { useEffect, useRef } from "react";
 type TelegramThemeParams = {
   bg_color?: string;
   secondary_bg_color?: string;
+  section_bg_color?: string;
+  section_separator_color?: string;
   text_color?: string;
   hint_color?: string;
   link_color?: string;
+  accent_text_color?: string;
   button_color?: string;
   button_text_color?: string;
   destructive_text_color?: string;
@@ -87,17 +90,43 @@ function applyThemeParams(
 ) {
   const root = document.documentElement;
   if (!params && !scheme) return;
-  const lum = parseHexLuminance(params?.bg_color);
+  const bg = params?.section_bg_color || params?.bg_color;
+  const lum = parseHexLuminance(bg);
   const isDark = scheme === "dark" || (lum !== null && lum < 0.45);
   root.dataset.theme = isDark ? "Dark" : "Light";
-  if (params?.bg_color) root.style.setProperty("--panel", params.bg_color);
-  if (params?.secondary_bg_color)
+
+  if (bg) root.style.setProperty("--panel", bg);
+  if (params?.secondary_bg_color) {
     root.style.setProperty("--hover", params.secondary_bg_color);
+  }
   if (params?.text_color) root.style.setProperty("--ink", params.text_color);
   if (params?.hint_color) root.style.setProperty("--dim", params.hint_color);
-  if (params?.link_color) root.style.setProperty("--blue", params.link_color);
-  if (params?.destructive_text_color)
+
+  const accent = params?.accent_text_color || params?.link_color || params?.button_color;
+  if (accent) root.style.setProperty("--blue", accent);
+
+  const btnBg = params?.button_color || accent;
+  if (btnBg) {
+    root.style.setProperty("--btn-bg", btnBg);
+    root.style.setProperty(
+      "--blue-hover",
+      `color-mix(in srgb, ${btnBg} 88%, black)`,
+    );
+  }
+  if (params?.button_text_color) {
+    root.style.setProperty("--btn-text", params.button_text_color);
+  }
+  if (params?.destructive_text_color) {
     root.style.setProperty("--danger", params.destructive_text_color);
+  }
+  if (params?.section_separator_color) {
+    root.style.setProperty("--edge", params.section_separator_color);
+  } else {
+    root.style.setProperty(
+      "--edge",
+      isDark ? "rgba(255, 255, 255, 0.08)" : "rgba(0, 0, 0, 0.08)",
+    );
+  }
 }
 
 export function isEmbeddedInTelegram(): boolean {

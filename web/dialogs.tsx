@@ -13,7 +13,7 @@ import {
   Archive,
   ArrowRight,
 } from "lucide-react";
-import { api, day, time, warn, type Status, type Chat, type Msg } from "./api";
+import { api, day, time, warn, miniAppAuthHeaders, type Status, type Chat, type Msg } from "./api";
 import { Avatar, Bubble } from "./bubble";
 import { useTelegramMainButton } from "./telegramWebApp";
 
@@ -98,7 +98,7 @@ function Photo({ c }: { c: Chat }) {
               encodeURIComponent(c.id) +
               "&photo=" +
               encodeURIComponent(c.photo!),
-            { signal },
+            { signal, headers: miniAppAuthHeaders() },
           );
           if (!res.ok) return;
           const blob = await res.blob();
@@ -343,18 +343,10 @@ export function LiveChat({
   }
   return (
     <div className="thread">
-      <header className="appHeader">
-        <button
-          type="button"
-          className="appIconBtn"
-          onClick={back}
-          aria-label="Back to Telegram chats"
-        >
-          <ArrowLeft size={20} />
-        </button>
+      <div className="liveChatBar">
         <Photo c={chat} key={chat.photo || chat.id} />
         <span className="appHeaderText">
-          <h1 className="appHeaderTitle">{emojiText(chat.title)}</h1>
+          <b className="appHeaderTitle">{emojiText(chat.title)}</b>
           <small>
             {chat.kind} · {backupLabel(chat)}
           </small>
@@ -367,9 +359,9 @@ export function LiveChat({
           onClick={() => refresh((n) => n + 1)}
           disabled={!items && !error}
         >
-          <RefreshCw size={20} />
+          <RefreshCw size={18} />
         </button>
-      </header>
+      </div>
       <div className="history">
         <div
           className="scroll liveHistory"

@@ -147,7 +147,7 @@ export function setMiniAppAuthToken(tok: string) {
   if (tok) sessionStorage.setItem(MAUTH_KEY, tok);
   else sessionStorage.removeItem(MAUTH_KEY);
 }
-function miniAppAuthHeaders(): Record<string, string> {
+export function miniAppAuthHeaders(): Record<string, string> {
   const tok = sessionStorage.getItem(MAUTH_KEY);
   return tok ? { "X-Archive-MAuth": tok } : {};
 }
