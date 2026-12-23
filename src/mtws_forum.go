@@ -114,7 +114,7 @@ func (a *archiveRPC) buildForumTopics(key string, onlyIDs map[int]bool, query st
 
 	res := &tg.MessagesForumTopics{}
 	rows, err := a.archive.Query(`
-		select id, date, coalesce(json_extract(body,'$.Info'),''), coalesce(json_extract(body,'$.Sender'),'')
+		select id, date, coalesce(json_extract(body,'$.Info'),''), coalesce(json_extract(body,'$.Sender'),''), raw
 		from messages
 		where chat=? and json_extract(body,'$.Service')='TopicCreate'
 		order by date desc, id desc`, key)
@@ -122,21 +122,72 @@ func (a *archiveRPC) buildForumTopics(key string, onlyIDs map[int]bool, query st
 		return nil, err
 	}
 	type topicRow struct {
-		id     int
-		date   int
-		title  string
-		sender string
+		id          int
+		date        int
+		title       string
+		sender      string
+		iconColor   int
+		iconEmojiID int64
+		closed      bool
 	}
 	var defs []topicRow
+	defIdx := map[int]int{}
 	for rows.Next() {
 		var tr topicRow
-		if err := rows.Scan(&tr.id, &tr.date, &tr.title, &tr.sender); err != nil {
+		var raw []byte
+		if err := rows.Scan(&tr.id, &tr.date, &tr.title, &tr.sender, &raw); err != nil {
 			rows.Close()
 			return nil, err
 		}
+		if len(raw) > 0 {
+			if msg, err := tg.DecodeMessage(&bin.Buffer{Buf: raw}); err == nil {
+				if svc, ok := msg.(*tg.MessageService); ok {
+					if act, ok := svc.Action.(*tg.MessageActionTopicCreate); ok {
+						tr.iconColor = act.IconColor
+						tr.iconEmojiID = act.IconEmojiID
+					}
+				}
+			}
+		}
+		defIdx[tr.id] = len(defs)
 		defs = append(defs, tr)
 	}
 	rows.Close()
+
+	// Apply any TopicEdit updates (title, icon emoji, closed state).
+	if erows, err := a.archive.Query(`
+		select coalesce(json_extract(body,'$.Topic'),0), raw
+		from messages
+		where chat=? and json_extract(body,'$.Service')='TopicEdit'
+		order by id asc`, key); err == nil {
+		for erows.Next() {
+			var topicID int
+			var raw []byte
+			if erows.Scan(&topicID, &raw) != nil || len(raw) == 0 {
+				continue
+			}
+			idx, ok := defIdx[topicID]
+			if !ok {
+				continue
+			}
+			if msg, err := tg.DecodeMessage(&bin.Buffer{Buf: raw}); err == nil {
+				if svc, ok := msg.(*tg.MessageService); ok {
+					if act, ok := svc.Action.(*tg.MessageActionTopicEdit); ok {
+						if t, ok := act.GetTitle(); ok && t != "" {
+							defs[idx].title = t
+						}
+						if eid, ok := act.GetIconEmojiID(); ok {
+							defs[idx].iconEmojiID = eid
+						}
+						if closed, ok := act.GetClosed(); ok {
+							defs[idx].closed = closed
+						}
+					}
+				}
+			}
+		}
+		erows.Close()
+	}
 
 	// Check if there are messages outside any named topic (General topic id=1).
 	var genCount int
@@ -176,17 +227,25 @@ func (a *archiveRPC) buildForumTopics(key string, onlyIDs map[int]bool, query st
 		if topicTitle == "" {
 			topicTitle = "Topic"
 		}
+		iconColor := d.iconColor
+		if iconColor == 0 {
+			iconColor = 0x6FB9F0
+		}
 		topic := &tg.ForumTopic{
 			ID:              d.id,
 			Date:            d.date,
 			Peer:            peer,
 			Title:           topicTitle,
-			IconColor:       0x6FB9F0,
+			IconColor:       iconColor,
+			Closed:          d.closed,
 			TopMessage:      topID,
 			ReadInboxMaxID:  topID,
 			ReadOutboxMaxID: topID,
 			FromID:          fromPeer,
 			NotifySettings:  tg.PeerNotifySettings{},
+		}
+		if d.iconEmojiID != 0 {
+			topic.SetIconEmojiID(d.iconEmojiID)
 		}
 		res.Topics = append(res.Topics, topic)
 		if topID > 0 && !seenMsg[topID] && topBody != "" {

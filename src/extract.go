@@ -313,6 +313,13 @@ func extract(chat string, v tg.MessageClass, names map[string]string) Message {
 		case *tg.MessageActionTopicCreate:
 			m.Info = a.Title
 			m.Topic = t.ID
+			if a.IconEmojiID != 0 {
+				m.Entities = append(m.Entities, M{"emoji": fmt.Sprint("d", a.IconEmojiID)})
+			}
+		case *tg.MessageActionTopicEdit:
+			if a.IconEmojiID != 0 {
+				m.Entities = append(m.Entities, M{"emoji": fmt.Sprint("d", a.IconEmojiID)})
+			}
 		}
 	default:
 		return Message{}
