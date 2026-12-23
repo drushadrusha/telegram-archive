@@ -201,6 +201,7 @@ func (a *archiveRPC) buildForumTopics(key string, onlyIDs map[int]bool, query st
 	res.Count = len(res.Topics)
 	res.Chats = entities.chats
 	res.Users = entities.users
+	res.Pts = 1
 	return res, nil
 }
 
