@@ -108,7 +108,7 @@ func (a *archiveRPC) fullChat(key string) (*tg.MessagesChatFull, error) {
 	entities.add(a, key, title, kind)
 	id := number(key[1:])
 	out := &tg.MessagesChatFull{}
-	about := "Archived snapshot · Only participants available at backup time are listed."
+	about := ""
 	if key[0] == 'g' {
 		list := &tg.ChatParticipants{ChatID: id, Version: 1}
 		for _, m := range members {
@@ -157,7 +157,7 @@ func (a *archiveRPC) commonChats(uid int64, before int64, limit int) (*tg.Messag
 }
 func (a *archiveRPC) fullUser(id int64) (*tg.UsersUserFull, error) {
 	user := a.user(id)
-	full := &tg.UserFull{ID: id, About: fmt.Sprintf("Telegram ID · %d", id)}
+	full := &tg.UserFull{ID: id}
 	err := a.archive.QueryRow(`select count(*) from roster r join chats c on c.id=r.chat where c.archived=1 and c.id not like 'u%' and c.kind!='Channel' and r.peer=?`, fmt.Sprint("u", id)).Scan(&full.CommonChatsCount)
 	return &tg.UsersUserFull{FullUser: *full, Users: []tg.UserClass{user}}, err
 }
