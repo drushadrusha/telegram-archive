@@ -88,6 +88,32 @@
 
   const copyStatus = document.getElementById("copy-status");
   const copyTimers = new WeakMap();
+  const isRu = document.documentElement.lang.toLowerCase().startsWith("ru");
+  const copyStrings = isRu
+    ? {
+        copy: "Копировать",
+        copied: "Скопировано",
+        failed: "Ошибка",
+        sample: (i) => `пример кода ${i}`,
+        ariaCopy: (l) => `Копировать: ${l}`,
+        ariaCopied: (l) => `Скопировано: ${l}`,
+        ariaFailed: (l) => `Не удалось скопировать: ${l}`,
+        statusCopied: (l) => `${l} скопирован в буфер обмена.`,
+        statusFailed:
+          "Не удалось скопировать. Выделите текст и скопируйте вручную.",
+      }
+    : {
+        copy: "Copy",
+        copied: "Copied",
+        failed: "Copy failed",
+        sample: (i) => `code sample ${i}`,
+        ariaCopy: (l) => `Copy ${l}`,
+        ariaCopied: (l) => `Copied ${l}`,
+        ariaFailed: (l) => `Copy ${l} failed`,
+        statusCopied: (l) => `${l} copied to clipboard.`,
+        statusFailed:
+          "Could not copy. Select the text and copy it manually.",
+      };
 
   document.querySelectorAll(".code-block").forEach((block, index) => {
     const code = block.querySelector("code");
@@ -96,30 +122,29 @@
 
     const label =
       block.querySelector(".code-label")?.textContent.trim() ||
-      `code sample ${index + 1}`;
+      copyStrings.sample(index + 1);
     const button = document.createElement("button");
     button.type = "button";
     button.className = "copy-button";
-    button.textContent = "Copy";
-    button.setAttribute("aria-label", `Copy ${label}`);
+    button.textContent = copyStrings.copy;
+    button.setAttribute("aria-label", copyStrings.ariaCopy(label));
 
     button.addEventListener("click", async () => {
       const copied = await copyText(code.textContent.replace(/\n$/, ""));
 
       if (copied) {
-        button.textContent = "Copied";
+        button.textContent = copyStrings.copied;
         button.dataset.state = "copied";
-        button.setAttribute("aria-label", `Copied ${label}`);
+        button.setAttribute("aria-label", copyStrings.ariaCopied(label));
         if (copyStatus) {
-          copyStatus.textContent = `${label} copied to clipboard.`;
+          copyStatus.textContent = copyStrings.statusCopied(label);
         }
       } else {
-        button.textContent = "Copy failed";
+        button.textContent = copyStrings.failed;
         button.dataset.state = "failed";
-        button.setAttribute("aria-label", `Copy ${label} failed`);
+        button.setAttribute("aria-label", copyStrings.ariaFailed(label));
         if (copyStatus) {
-          copyStatus.textContent =
-            "Could not copy. Select the text and copy it manually.";
+          copyStatus.textContent = copyStrings.statusFailed;
         }
       }
 
@@ -127,8 +152,8 @@
       copyTimers.set(
         button,
         window.setTimeout(() => {
-          button.textContent = "Copy";
-          button.setAttribute("aria-label", `Copy ${label}`);
+          button.textContent = copyStrings.copy;
+          button.setAttribute("aria-label", copyStrings.ariaCopy(label));
           delete button.dataset.state;
           if (copyStatus) copyStatus.textContent = "";
         }, 2300),

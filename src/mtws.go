@@ -673,38 +673,229 @@ func (w *wsArchiveRPC) OnMessage(s *tgtest.Server, r *tgtest.Request) (err error
 			uid = a.self
 		}
 		result = a.userPhotos(uid)
+	case tg.UploadSaveFilePartRequestTypeID:
+		var q tg.UploadSaveFilePartRequest
+		if q.Decode(r.Buf) != nil {
+			return tgerr.New(400, "BAD_REQUEST")
+		}
+		if err := a.saveUploadPart(q.FileID, q.FilePart, q.Bytes); err != nil {
+			return err
+		}
+		result = &tg.BoolTrue{}
+	case tg.UploadSaveBigFilePartRequestTypeID:
+		var q tg.UploadSaveBigFilePartRequest
+		if q.Decode(r.Buf) != nil {
+			return tgerr.New(400, "BAD_REQUEST")
+		}
+		if err := a.saveUploadPart(q.FileID, q.FilePart, q.Bytes); err != nil {
+			return err
+		}
+		result = &tg.BoolTrue{}
+	case tg.MessagesUploadMediaRequestTypeID:
+		var q tg.MessagesUploadMediaRequest
+		if q.Decode(r.Buf) != nil {
+			return tgerr.New(400, "BAD_REQUEST")
+		}
+		selfKey := fmt.Sprintf("u%d", a.self)
+		target := a.peerKey(q.Peer)
+		if _, ok := q.Peer.(*tg.InputPeerSelf); ok {
+			target = selfKey
+		}
+		if target != selfKey && target != aiChatKey() {
+			return tgerr.New(403, "ARCHIVE_READ_ONLY")
+		}
+		mm, _, err := a.resolveInputMedia(q.Media, now)
+		if err != nil {
+			return err
+		}
+		result = mm
 	case tg.MessagesSendMediaRequestTypeID:
 		var q tg.MessagesSendMediaRequest
 		if q.Decode(r.Buf) != nil {
 			return tgerr.New(400, "BAD_REQUEST")
 		}
-		if a.peerKey(q.Peer) != fmt.Sprint("u", a.self) {
+		selfKey := fmt.Sprintf("u%d", a.self)
+		aiKey := aiChatKey()
+		target := a.peerKey(q.Peer)
+		if _, ok := q.Peer.(*tg.InputPeerSelf); ok {
+			target = selfKey
+		}
+		if target != selfKey && target != aiKey {
 			return tgerr.New(403, "ARCHIVE_READ_ONLY")
 		}
-		media, ok := q.Media.(*tg.InputMediaDocument)
-		if !ok {
-			return tgerr.New(400, "MEDIA_INVALID")
-		}
-		doc, ok := media.ID.(*tg.InputDocument)
-		if !ok {
-			return tgerr.New(400, "DOCUMENT_INVALID")
-		}
-		assets, err := a.pickerAssets("", fmt.Sprint("d", doc.ID))
+		mm, assets, err := a.resolveInputMedia(q.Media, now)
 		if err != nil {
 			return err
-		}
-		if len(assets) != 1 {
-			return tgerr.New(400, "DOCUMENT_INVALID")
 		}
 		reply := 0
 		if rep, ok := q.ReplyTo.(*tg.InputReplyToMessage); ok {
 			reply = rep.ReplyToMsgID
 		}
-		id, msg, err := a.appendSavedMessage(q.Message, reply, q.Entities, assets...)
+		if target == aiKey {
+			id, wire, err := a.appendAIMediaMessage(q.Message, reply, q.Entities, 0, mm, assets...)
+			if err != nil {
+				return tgerr.New(500, "SAVE_FAILED")
+			}
+			sendUpdate := func(ctx context.Context, msg bin.Encoder) {
+				sess.mu.Lock()
+				tgSess := sess.updatesSess
+				hasUpd := sess.hasUpdates
+				fallbackSess := sess.tgSess
+				hasFallback := sess.hasSess
+				sess.mu.Unlock()
+				sendTo := tgSess
+				if !hasUpd {
+					if !hasFallback {
+						return
+					}
+					sendTo = fallbackSess
+				}
+				if err := s.Send(ctx, sendTo, tgtest.MessageFromServer, msg); err != nil && hasUpd && hasFallback && fallbackSess.ID != sendTo.ID {
+					_ = s.Send(ctx, fallbackSess, tgtest.MessageFromServer, msg)
+				}
+			}
+			promptText := strings.TrimSpace(q.Message)
+			if promptText == "" {
+				promptText = "Describe or help with the attached media."
+			}
+			go func() {
+				ctx, cancel := context.WithTimeout(context.Background(), 100*time.Second)
+				defer cancel()
+				sendAction := func(action tg.SendMessageActionClass) {
+					sendUpdate(ctx, &tg.UpdateShort{
+						Update: &tg.UpdateUserTyping{UserID: aiBotID, Action: action},
+						Date:   int(time.Now().Unix()),
+					})
+				}
+				time.Sleep(50 * time.Millisecond)
+				sendAction(&tg.SendMessageTypingAction{})
+				draftID := time.Now().UnixNano()
+				streamed := false
+				var mu sync.Mutex
+				replyText, replyEntities := a.answerWithAIStream(
+					ctx,
+					promptText,
+					func(partial string) {
+						if partial == "" {
+							return
+						}
+						mu.Lock()
+						streamed = true
+						mu.Unlock()
+						sendAction(&tg.SendMessageTextDraftAction{
+							RandomID: draftID,
+							Text:     tg.TextWithEntities{Text: partial},
+						})
+					},
+					func() {
+						mu.Lock()
+						wasStreamed := streamed
+						streamed = false
+						mu.Unlock()
+						if wasStreamed {
+							sendAction(&tg.SendMessageStopDraftAction{RandomID: draftID})
+							draftID++
+						}
+						sendAction(&tg.SendMessageTypingAction{})
+					},
+					func(msg bin.Encoder) { sendUpdate(ctx, msg) },
+				)
+				mu.Lock()
+				wasStreamed := streamed
+				mu.Unlock()
+				if wasStreamed {
+					sendAction(&tg.SendMessageStopDraftAction{RandomID: draftID})
+				} else {
+					sendAction(&tg.SendMessageCancelAction{})
+				}
+				_, replyMsg, err := a.appendAIBotMessage(false, replyText, replyEntities)
+				if err != nil {
+					log.Printf("aiBot media reply save failed: %v", err)
+					return
+				}
+				sendUpdate(ctx, &tg.Updates{
+					Updates: []tg.UpdateClass{&tg.UpdateNewMessage{Message: replyMsg, Pts: 1, PtsCount: 0}},
+					Users:   []tg.UserClass{archiveBotUser(aiBotID)},
+					Date:    int(time.Now().Unix()),
+					Seq:     0,
+				})
+			}()
+			result = &tg.Updates{
+				Updates: []tg.UpdateClass{
+					&tg.UpdateMessageID{ID: id, RandomID: q.RandomID},
+					&tg.UpdateNewMessage{Message: wire, Pts: 1, PtsCount: 0},
+				},
+				Users: []tg.UserClass{archiveBotUser(aiBotID), a.user(a.self)},
+				Date:  now,
+				Seq:   0,
+			}
+			break
+		}
+		id, wire, err := a.appendSavedMediaMessage(q.Message, reply, q.Entities, 0, mm, assets...)
 		if err != nil {
 			return tgerr.New(500, "SAVE_FAILED")
 		}
-		result = &tg.Updates{Updates: []tg.UpdateClass{&tg.UpdateMessageID{ID: id, RandomID: q.RandomID}, &tg.UpdateNewMessage{Message: msg, Pts: 1}}, Users: []tg.UserClass{a.user(a.self)}, Date: now, Seq: 1}
+		result = &tg.Updates{
+			Updates: []tg.UpdateClass{
+				&tg.UpdateMessageID{ID: id, RandomID: q.RandomID},
+				&tg.UpdateNewMessage{Message: wire, Pts: 1, PtsCount: 0},
+			},
+			Users: []tg.UserClass{a.user(a.self)},
+			Date:  now,
+			Seq:   0,
+		}
+	case tg.MessagesSendMultiMediaRequestTypeID:
+		var q tg.MessagesSendMultiMediaRequest
+		if q.Decode(r.Buf) != nil {
+			return tgerr.New(400, "BAD_REQUEST")
+		}
+		selfKey := fmt.Sprintf("u%d", a.self)
+		aiKey := aiChatKey()
+		target := a.peerKey(q.Peer)
+		if _, ok := q.Peer.(*tg.InputPeerSelf); ok {
+			target = selfKey
+		}
+		if target != selfKey && target != aiKey {
+			return tgerr.New(403, "ARCHIVE_READ_ONLY")
+		}
+		reply := 0
+		if rep, ok := q.ReplyTo.(*tg.InputReplyToMessage); ok {
+			reply = rep.ReplyToMsgID
+		}
+		groupedID := nextUploadedMediaID()
+		var updates []tg.UpdateClass
+		var users []tg.UserClass
+		if target == aiKey {
+			users = []tg.UserClass{archiveBotUser(aiBotID), a.user(a.self)}
+		} else {
+			users = []tg.UserClass{a.user(a.self)}
+		}
+		for _, item := range q.MultiMedia {
+			mm, assets, err := a.resolveInputMedia(item.Media, now)
+			if err != nil {
+				return err
+			}
+			var id int
+			var wire *tg.Message
+			if target == aiKey {
+				id, wire, err = a.appendAIMediaMessage(item.Message, reply, item.Entities, groupedID, mm, assets...)
+			} else {
+				id, wire, err = a.appendSavedMediaMessage(item.Message, reply, item.Entities, groupedID, mm, assets...)
+			}
+			if err != nil {
+				return tgerr.New(500, "SAVE_FAILED")
+			}
+			updates = append(updates,
+				&tg.UpdateMessageID{ID: id, RandomID: item.RandomID},
+				&tg.UpdateNewMessage{Message: wire, Pts: 1, PtsCount: 0},
+			)
+		}
+		result = &tg.Updates{
+			Updates: updates,
+			Users:   users,
+			Date:    now,
+			Seq:     0,
+		}
 	case tg.MessagesSendMessageRequestTypeID:
 		var q tg.MessagesSendMessageRequest
 		if q.Decode(r.Buf) != nil {
@@ -720,21 +911,7 @@ func (w *wsArchiveRPC) OnMessage(s *tgtest.Server, r *tgtest.Request) (err error
 			if text == "" {
 				return tgerr.New(400, "MESSAGE_EMPTY")
 			}
-			msgID, wireMsg, err := a.appendAIBotMessage(true, text, q.Entities)
-			if err != nil {
-				return tgerr.New(500, "SAVE_FAILED")
-			}
-			go func() {
-				ctx, cancel := context.WithTimeout(context.Background(), 100*time.Second)
-				defer cancel()
-				replyText, replyEntities := a.answerWithAI(ctx, text)
-				_, replyMsg, err := a.appendAIBotMessage(false, replyText, replyEntities)
-				if err != nil {
-					log.Printf("aiBot reply save failed: %v", err)
-					return
-				}
-				// Ensure Web K processes the sendMessage RPC response before the bot reply arrives.
-				time.Sleep(50 * time.Millisecond)
+			sendUpdate := func(ctx context.Context, msg bin.Encoder) {
 				sess.mu.Lock()
 				tgSess := sess.updatesSess
 				hasUpd := sess.hasUpdates
@@ -748,28 +925,172 @@ func (w *wsArchiveRPC) OnMessage(s *tgtest.Server, r *tgtest.Request) (err error
 					}
 					sendTo = fallbackSess
 				}
-				upd := &tg.Updates{
+				if err := s.Send(ctx, sendTo, tgtest.MessageFromServer, msg); err != nil && hasUpd && hasFallback && fallbackSess.ID != sendTo.ID {
+					_ = s.Send(ctx, fallbackSess, tgtest.MessageFromServer, msg)
+				}
+			}
+			if isNewAICommand(text) {
+				msgID, _, err := a.appendAIBotMessage(true, text, q.Entities)
+				if err != nil {
+					return tgerr.New(500, "SAVE_FAILED")
+				}
+				deletedIDs, err := a.clearAIBotConversation()
+				if err != nil {
+					return tgerr.New(500, "CLEAR_FAILED")
+				}
+				if len(deletedIDs) == 0 {
+					deletedIDs = []int{msgID}
+				}
+				_, resetMsg, resetErr := a.appendAIBotMessage(false, "New conversation started. Previous messages and context cleared.", nil)
+				go func() {
+					ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+					defer cancel()
+					time.Sleep(50 * time.Millisecond)
+					sendUpdate(ctx, &tg.Updates{
+						Updates: []tg.UpdateClass{
+							&tg.UpdateDeleteMessages{Messages: deletedIDs, Pts: 1, PtsCount: 0},
+						},
+						Date: int(time.Now().Unix()),
+						Seq:  0,
+					})
+					if resetErr == nil && resetMsg != nil {
+						sendUpdate(ctx, &tg.Updates{
+							Updates: []tg.UpdateClass{
+								&tg.UpdateNewMessage{Message: resetMsg, Pts: 1, PtsCount: 0},
+							},
+							Users: []tg.UserClass{archiveBotUser(aiBotID)},
+							Date:  int(time.Now().Unix()),
+							Seq:   0,
+						})
+					}
+				}()
+				return s.SendResult(r, &tg.UpdateShortSentMessage{
+					Out:      true,
+					ID:       msgID,
+					Pts:      1,
+					PtsCount: 0,
+					Date:     now,
+					Entities: q.Entities,
+				})
+			}
+			msgID, _, err := a.appendAIBotMessage(true, text, q.Entities)
+			if err != nil {
+				return tgerr.New(500, "SAVE_FAILED")
+			}
+			go func() {
+				ctx, cancel := context.WithTimeout(context.Background(), 100*time.Second)
+				defer cancel()
+
+				sendAction := func(action tg.SendMessageActionClass) {
+					sendUpdate(ctx, &tg.UpdateShort{
+						Update: &tg.UpdateUserTyping{
+							UserID: aiBotID,
+							Action: action,
+						},
+						Date: int(time.Now().Unix()),
+					})
+				}
+
+				// Give Web K a moment to apply UpdateShortSentMessage before pushing typing.
+				time.Sleep(50 * time.Millisecond)
+				sendAction(&tg.SendMessageTypingAction{})
+
+				draftID := time.Now().UnixNano()
+				streamed := false
+				var mu sync.Mutex
+				stopTyping := make(chan struct{})
+				var stopOnce sync.Once
+				endTypingTicker := func() {
+					stopOnce.Do(func() { close(stopTyping) })
+				}
+				go func() {
+					ticker := time.NewTicker(3 * time.Second)
+					defer ticker.Stop()
+					for {
+						select {
+						case <-stopTyping:
+							return
+						case <-ctx.Done():
+							return
+						case <-ticker.C:
+							mu.Lock()
+							isStreamed := streamed
+							mu.Unlock()
+							if !isStreamed {
+								sendAction(&tg.SendMessageTypingAction{})
+							}
+						}
+					}
+				}()
+
+				replyText, replyEntities := a.answerWithAIStream(
+					ctx,
+					text,
+					func(partial string) {
+						if partial == "" {
+							return
+						}
+						mu.Lock()
+						streamed = true
+						mu.Unlock()
+						sendAction(&tg.SendMessageTextDraftAction{
+							RandomID: draftID,
+							Text:     tg.TextWithEntities{Text: partial},
+						})
+					},
+					func() {
+						mu.Lock()
+						wasStreamed := streamed
+						streamed = false
+						mu.Unlock()
+						if wasStreamed {
+							sendAction(&tg.SendMessageStopDraftAction{RandomID: draftID})
+							draftID++
+						}
+						sendAction(&tg.SendMessageTypingAction{})
+					},
+					func(msg bin.Encoder) {
+						sendUpdate(ctx, msg)
+					},
+				)
+				endTypingTicker()
+
+				mu.Lock()
+				wasStreamed := streamed
+				mu.Unlock()
+				_, replyMsg, err := a.appendAIBotMessage(false, replyText, replyEntities)
+				if err != nil {
+					log.Printf("aiBot reply save failed: %v", err)
+					if wasStreamed {
+						sendAction(&tg.SendMessageStopDraftAction{RandomID: draftID})
+					} else {
+						sendAction(&tg.SendMessageCancelAction{})
+					}
+					return
+				}
+				if wasStreamed {
+					sendAction(&tg.SendMessageStopDraftAction{RandomID: draftID})
+				} else {
+					sendAction(&tg.SendMessageCancelAction{})
+				}
+				sendUpdate(ctx, &tg.Updates{
 					Updates: []tg.UpdateClass{&tg.UpdateNewMessage{Message: replyMsg, Pts: 1, PtsCount: 0}},
 					Users:   []tg.UserClass{archiveBotUser(aiBotID)},
 					Date:    int(time.Now().Unix()),
 					Seq:     0,
-				}
-				if err := s.Send(ctx, sendTo, tgtest.MessageFromServer, upd); err != nil && hasUpd && hasFallback && fallbackSess.ID != sendTo.ID {
-					_ = s.Send(ctx, fallbackSess, tgtest.MessageFromServer, upd)
-				}
+				})
 			}()
-			return s.SendResult(r, &tg.Updates{
-				Updates: []tg.UpdateClass{
-					&tg.UpdateMessageID{ID: msgID, RandomID: q.RandomID},
-					&tg.UpdateNewMessage{Message: wireMsg, Pts: 1, PtsCount: 0},
-				},
-				Users: []tg.UserClass{archiveBotUser(aiBotID), a.user(a.self)},
-				Date:  now,
-				Seq:   0,
+			return s.SendResult(r, &tg.UpdateShortSentMessage{
+				Out:      true,
+				ID:       msgID,
+				Pts:      1,
+				PtsCount: 0,
+				Date:     now,
+				Entities: q.Entities,
 			})
 		}
 		if target != selfKey {
-			return s.SendResult(r, &tg.Updates{Date: now, Seq: 1})
+			return s.SendResult(r, &tg.Updates{Date: now, Seq: 0})
 		}
 		text := strings.TrimSpace(q.Message)
 		if text == "" {
@@ -779,18 +1100,17 @@ func (w *wsArchiveRPC) OnMessage(s *tgtest.Server, r *tgtest.Request) (err error
 		if rep, ok := q.ReplyTo.(*tg.InputReplyToMessage); ok {
 			replyID = rep.ReplyToMsgID
 		}
-		msgID, wireMsg, err := a.appendSavedMessage(text, replyID, q.Entities)
+		msgID, _, err := a.appendSavedMessage(text, replyID, q.Entities)
 		if err != nil {
 			return tgerr.New(500, "SAVE_FAILED")
 		}
-		result = &tg.Updates{
-			Updates: []tg.UpdateClass{
-				&tg.UpdateMessageID{ID: msgID, RandomID: q.RandomID},
-				&tg.UpdateNewMessage{Message: wireMsg, Pts: 1, PtsCount: 0},
-			},
-			Users: []tg.UserClass{a.user(a.self)},
-			Date:  now,
-			Seq:   1,
+		result = &tg.UpdateShortSentMessage{
+			Out:      true,
+			ID:       msgID,
+			Pts:      1,
+			PtsCount: 0,
+			Date:     now,
+			Entities: q.Entities,
 		}
 	case tg.MessagesForwardMessagesRequestTypeID:
 		var q tg.MessagesForwardMessagesRequest
@@ -1158,7 +1478,61 @@ func (w *wsArchiveRPC) OnMessage(s *tgtest.Server, r *tgtest.Request) (err error
 		}
 		result = &tg.MessagesSavedGifs{Gifs: pickerDocs(assets)}
 	case tg.MessagesGetAttachMenuBotsRequestTypeID:
-		result = &tg.AttachMenuBots{}
+		result = &tg.AttachMenuBots{
+			Hash: 1,
+			Bots: []tg.AttachMenuBot{
+				localAttachMenuBot(archiveBotID),
+				localAttachMenuBot(storyBotID),
+				localAttachMenuBot(settingsBotID),
+			},
+			Users: []tg.UserClass{
+				archiveBotUser(archiveBotID),
+				archiveBotUser(storyBotID),
+				archiveBotUser(settingsBotID),
+			},
+		}
+	case tg.MessagesGetAttachMenuBotRequestTypeID:
+		var q tg.MessagesGetAttachMenuBotRequest
+		if q.Decode(r.Buf) != nil {
+			return tgerr.New(400, "BAD_REQUEST")
+		}
+		id := a.userID(q.Bot)
+		if !localBot(id) || id == aiBotID {
+			return tgerr.New(400, "BOT_INVALID")
+		}
+		result = &tg.AttachMenuBotsBot{
+			Bot:   localAttachMenuBot(id),
+			Users: []tg.UserClass{archiveBotUser(id)},
+		}
+	case tg.MessagesSetTypingRequestTypeID:
+		result = &tg.BoolTrue{}
+	case tg.BotsGetBotRecommendationsRequestTypeID:
+		result = &tg.UsersUsers{}
+	case tg.ContactsGetSponsoredPeersRequestTypeID:
+		result = &tg.ContactsSponsoredPeersEmpty{}
+	case tg.ChannelsCheckSearchPostsFloodRequestTypeID:
+		result = &tg.SearchPostsFlood{}
+	case tg.AccountGetNotifyExceptionsRequestTypeID:
+		result = &tg.Updates{Date: now, Seq: 0}
+	case tg.AccountGetContactSignUpNotificationRequestTypeID:
+		result = &tg.BoolFalse{}
+	case tg.AccountGetReactionsNotifySettingsRequestTypeID:
+		result = &tg.ReactionsNotifySettings{Sound: &tg.NotificationSoundDefault{}}
+	case tg.AccountGetAccountTTLRequestTypeID:
+		result = &tg.AccountDaysTTL{Days: 365}
+	case tg.MessagesGetDefaultHistoryTTLRequestTypeID:
+		result = &tg.DefaultHistoryTTL{Period: 0}
+	case tg.AccountGetPasskeysRequestTypeID:
+		result = &tg.AccountPasskeys{}
+	case tg.ContactsGetBlockedRequestTypeID:
+		result = &tg.ContactsBlocked{}
+	case tg.MessagesGetArchivedStickersRequestTypeID:
+		result = &tg.MessagesArchivedStickers{}
+	case tg.AccountGetPasswordRequestTypeID:
+		result = &tg.AccountPassword{
+			NewAlgo:       &tg.PasswordKdfAlgoUnknown{},
+			NewSecureAlgo: &tg.SecurePasswordKdfAlgoUnknown{},
+		}
 	case tg.BotsGetPopularAppBotsRequestTypeID:
 		result = &tg.BotsPopularAppBots{
 			Users: []tg.UserClass{

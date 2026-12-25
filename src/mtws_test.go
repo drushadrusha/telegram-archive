@@ -285,12 +285,9 @@ func TestArchiveWebSocketMTProto(t *testing.T) {
 		if err != nil {
 			t.Fatalf("ai bot sendMessage: %v", err)
 		}
-		aiUpd, ok := aiSend.(*tg.Updates)
-		if !ok || aiUpd.Seq != 0 || len(aiUpd.Updates) != 2 {
-			t.Fatalf("expected Updates{Seq: 0} with UpdateMessageID + UpdateNewMessage, got %#v", aiSend)
-		}
-		if nm, ok := aiUpd.Updates[1].(*tg.UpdateNewMessage); !ok || nm.Pts != 1 || nm.PtsCount != 0 {
-			t.Fatalf("expected UpdateNewMessage{Pts: 1, PtsCount: 0}, got %#v", aiUpd.Updates[1])
+		aiSent, ok := aiSend.(*tg.UpdateShortSentMessage)
+		if !ok || !aiSent.Out || aiSent.ID <= aiBotMsgID || aiSent.Pts != 1 || aiSent.PtsCount != 0 {
+			t.Fatalf("expected UpdateShortSentMessage{Out: true, Pts: 1, PtsCount: 0}, got %#v", aiSend)
 		}
 		if stats := speechStats(); stats["done"] == nil {
 			t.Fatalf("unexpected speechStats: %#v", stats)

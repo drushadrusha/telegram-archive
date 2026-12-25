@@ -201,10 +201,14 @@ func (a *archiveRPC) forwardMessageToSaved(fromKey string, srcID int) (int, tg.M
 				cp.Out = true
 				cp.ReplyTo = nil
 				cp.GroupedID = 0
-				cp.FwdFrom = tg.MessageFwdHeader{
-					Date:     src.Date,
-					FromName: fwdName,
+				fwd := tg.MessageFwdHeader{
+					Date: src.Date,
 				}
+				if fwdName != "" {
+					fwd.SetFromName(fwdName)
+				}
+				fwd.SetFlags()
+				cp.FwdFrom = fwd
 				var buf bin.Buffer
 				if cp.Encode(&buf) == nil {
 					outRaw = append([]byte(nil), buf.Buf...)

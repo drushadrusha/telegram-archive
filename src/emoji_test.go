@@ -15,6 +15,9 @@ func TestArchivedEmojiPack(t *testing.T) {
 		run("insert into files(key,size,kind,hash) values(?,9,'Emoji','saved')", key)
 		run("insert into refs values(?,1,?)", chat, key)
 	}
+	if err := rebuildEmojiIndex(db); err != nil {
+		t.Fatal(err)
+	}
 	a := &archiveRPC{archive: db}
 	set, err := a.archivedEmojiSet()
 	if err != nil || set.Set.Count != 1 || len(set.Packs) != 1 || set.Packs[0].Emoticon != "☀️" || set.Documents[0].GetID() != 123 {

@@ -115,6 +115,7 @@ func archiveBotUser(id int64) *tg.User {
 		Bot:            true,
 		Verified:       true,
 		BotHasMainApp:  true,
+		BotAttachMenu:  true,
 		BotInfoVersion: 1,
 		FirstName:      "Chat Archive",
 		Username:       "archive_bot",
@@ -131,8 +132,18 @@ func archiveBotUser(id int64) *tg.User {
 		u.FirstName = "Archive AI"
 		u.Username = "archive_ai_bot"
 		u.BotHasMainApp = false
+		u.BotAttachMenu = false
 	}
 	return u
+}
+
+func localAttachMenuBot(id int64) tg.AttachMenuBot {
+	u := archiveBotUser(id)
+	return tg.AttachMenuBot{
+		BotID:     id,
+		ShortName: u.FirstName,
+		PeerTypes: []tg.AttachMenuPeerTypeClass{&tg.AttachMenuPeerTypeBotPM{}},
+	}
 }
 
 const (
@@ -157,9 +168,9 @@ func archiveBotMeta(id int64) (msgID int, about, description, message, button st
 			"Open Settings"
 	case aiBotID:
 		return aiBotMsgID,
-			"AI assistant searching your Telegram archive and Whisper transcripts",
-			"Ask any question about your archived chats, voice messages, and video notes. Powered by SQLite FTS5 + Whisper + optional OpenAI-compatible LLM (Ollama, OpenAI, LM Studio).",
-			"Hi! I search your archived Telegram messages and Whisper transcripts.\n\nAsk me anything — for example: \"when did we talk about the car?\" or \"find that bar link\". You can also connect an Ollama / OpenAI-compatible endpoint in Settings for AI answers.",
+			"General-purpose AI assistant with read-only access to your Telegram archive",
+			"Ask me anything — general questions, coding, writing, or searching and summarizing your archived Telegram chats and Whisper transcripts. Use /new to clear the chat and start a fresh context.",
+			"Hi! I'm Archive AI — your assistant inside Telegram Archive.\n\nAsk me anything: general questions, writing, coding, or searching and summarizing your archived chats and voice transcripts. Use /new anytime to clear the conversation and reset context.",
 			""
 	}
 	return archiveBotMsgID,
@@ -226,6 +237,11 @@ func archiveBotFullUser(id int64) *tg.UsersUserFull {
 			Text: button,
 			URL:  signedBotAppURL(id),
 		}
+	}
+	if id == aiBotID {
+		botInfo.SetCommands([]tg.BotCommand{
+			{Command: "new", Description: "Clear conversation and start a new context"},
+		})
 	}
 	return &tg.UsersUserFull{
 		FullUser: tg.UserFull{

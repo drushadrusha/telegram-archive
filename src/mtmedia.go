@@ -384,7 +384,7 @@ func (m archivedMedia) rebuild(media tg.MessageMediaClass) tg.MessageMediaClass 
 	case *tg.MessageMediaInvoice:
 		return &tg.MessageMediaInvoice{Title: v.Title, Description: v.Description, Currency: v.Currency, TotalAmount: v.TotalAmount, ReceiptMsgID: v.ReceiptMsgID, Test: v.Test}
 	case *tg.MessageMediaToDo, *tg.MessageMediaGiveaway, *tg.MessageMediaGiveawayResults,
-		*tg.MessageMediaContact, *tg.MessageMediaDice:
+		*tg.MessageMediaContact, *tg.MessageMediaGeo, *tg.MessageMediaDice:
 		return media
 	}
 	return nil

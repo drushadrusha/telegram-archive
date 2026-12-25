@@ -290,6 +290,7 @@ func verify(ctx context.Context, t *takeout.Client, id int64) error {
 		}
 	}
 	if len(importedChats) > 0 {
+		_ = rebuildEmojiIndex(db)
 		gatewayMT.notifyImported(profileID, importedChats)
 		if autoTranscribeEnabled() {
 			enqueueAllUntranscribed()

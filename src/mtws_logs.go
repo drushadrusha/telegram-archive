@@ -271,7 +271,7 @@ func (a *archiveRPC) buildLogMessage(channelID int64, id, date int, text, fwdCha
 					} else if p := wirePeer(fwdChat); p != nil {
 						fwd.SetFromID(p)
 					}
-					if strings.HasPrefix(fwdChat, "c") {
+					if _, isCh := fwd.FromID.(*tg.PeerChannel); isCh && strings.HasPrefix(fwdChat, "c") {
 						fwd.SetChannelPost(fwdMsgID)
 					}
 					if m.Author != "" && m.Author != title {

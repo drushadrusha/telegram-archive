@@ -602,6 +602,7 @@ func initDB() {
 	run(`CREATE TABLE IF NOT EXISTS stories(id INTEGER PRIMARY KEY,date INTEGER,caption TEXT,key TEXT,kind TEXT,raw BLOB);`)
 	run(`CREATE TABLE IF NOT EXISTS dialog_filters(id INTEGER PRIMARY KEY,position INTEGER NOT NULL,raw BLOB NOT NULL);`)
 	run(`CREATE TABLE IF NOT EXISTS dialog_state(chat TEXT PRIMARY KEY,folder INTEGER NOT NULL DEFAULT 0,pinned INTEGER NOT NULL DEFAULT 0);`)
+	run(`CREATE TABLE IF NOT EXISTS emoji_index(key TEXT PRIMARY KEY,size INTEGER NOT NULL,mime TEXT NOT NULL,alt TEXT NOT NULL);`)
 	run(`CREATE INDEX IF NOT EXISTS roster_peer ON roster(peer);`)
 	run(`CREATE INDEX IF NOT EXISTS chats_archived_id ON chats(archived,id);`)
 	run(`CREATE INDEX IF NOT EXISTS files_kind_hash ON files(kind,hash);`)
@@ -609,6 +610,11 @@ func initDB() {
 	seedBuiltinBots()
 	seedSystemFolder()
 	seedAuthors()
+	if get("emoji_index_version") != "1" {
+		if err := rebuildEmojiIndex(db); err != nil {
+			log.Printf("rebuildEmojiIndex failed: %v", err)
+		}
+	}
 
 }
 func main() {

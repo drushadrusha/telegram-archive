@@ -275,6 +275,13 @@ summary {
   line-height: 1.25;
 }
 
+.doc-head .lang-note {
+  margin: 0 0 14px;
+  color: #666666;
+  font-size: 14px;
+  line-height: 1.5;
+}
+
 .doc-head .lead {
   margin: 0 0 var(--space);
   color: var(--ink);
