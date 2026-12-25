@@ -25,6 +25,7 @@ It is a self-hosted archive with a native MTProto-over-WebSocket server, SQLite 
 ## Operating Context
 
 - Deployment is commonly Docker Compose, with `./secrets`, `./data`, and `./media` mounted into the container and the web server exposed on port 8080.
+- The documentation's Quick start pulls the published `ghcr.io/drushadrusha/telegram-archive:latest` image and includes an optional `whisper` profile. This exact flow was started and smoke-tested against the published image; the `linux/amd64` image needs the pinned Compose platform on Apple Silicon.
 - The first successful flow is: supply Telegram API credentials, sign in (QR or phone/code/two-step password), choose chats in Chat Archive, and run a scan.
 - Built-in Mini Apps and bots live in the default `System` folder: Chat Archive (`@archive_bot`), Story Archive (`@story_archive_bot`), Settings (`@archive_settings_bot`), and Archive AI (`@archive_ai_bot`).
 - Optional services include whisper.cpp transcription and an OpenAI-compatible LLM endpoint. City-map previews use configurable tile servers.

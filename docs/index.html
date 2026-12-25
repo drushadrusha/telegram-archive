@@ -78,8 +78,9 @@
             <h2 id="quickstart-title">Quick start</h2>
             <p class="section-lead">
               You need Docker with Compose, outbound network access to Telegram,
-              and a Telegram account. The default Compose service runs without
-              Whisper.
+              and a Telegram account. The stack below pulls the published
+              <code>ghcr.io/drushadrusha/telegram-archive:latest</code> image;
+              nothing needs to be built locally.
             </p>
 
             <ol class="steps">
@@ -103,11 +104,71 @@
               </li>
 
               <li class="step">
-                <h3>Put the pair in <code>.env</code></h3>
+                <h3>Create the Compose files</h3>
                 <p>
-                  If <code>.env</code> does not exist yet, copy
-                  <code>.env.example</code> first. Then replace the example
-                  values below with your pair:
+                  Make an empty directory for the stack and save this as
+                  <code>compose.yaml</code>:
+                </p>
+                <div class="code-block">
+                  <div class="code-top">
+                    <span class="code-label">compose.yaml</span>
+                  </div>
+                  <pre
+                    tabindex="0"
+                    role="group"
+                    aria-label="Complete Compose file using the published Telegram Archive image"
+                  ><code>services:
+  archive:
+    image: ghcr.io/drushadrusha/telegram-archive:latest
+    platform: linux/amd64
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${PORT:-8080}:8080"
+    environment:
+      ARCHIVE_MT_LISTEN: "127.0.0.1:17300"
+      ARCHIVE_PUBLIC_URL: ${ARCHIVE_PUBLIC_URL}
+      TG_API_ID: ${TG_API_ID:-}
+      TG_API_HASH: ${TG_API_HASH:-}
+      SECURE_COOKIE: ${SECURE_COOKIE:-false}
+      WHISPER_URL: ${WHISPER_URL:-http://whisper:8080/inference}
+    volumes:
+      - ./secrets:/run/secrets
+      - ${ARCHIVE_DATA:-./data}:/app/data
+      - ${ARCHIVE_MEDIA:-./media}:/app/media
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+
+  # Optional transcription; started only with --profile whisper.
+  whisper:
+    image: ghcr.io/ggml-org/whisper.cpp:main
+    platform: linux/amd64
+    profiles: ["whisper"]
+    restart: unless-stopped
+    command:
+      - whisper-server
+      - -m
+      - /models/${WHISPER_MODEL:-ggml-small-q5_1.bin}
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8080"
+      - -l
+      - auto
+    volumes:
+      - ./data/whisper:/models:ro
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]</code></pre>
+                </div>
+                <p>
+                  The published image is built for <code>linux/amd64</code>. The
+                  pinned <code>platform</code> line lets Docker run it through
+                  amd64 emulation on Apple Silicon. The <code>whisper</code>
+                  service is optional and is not started by
+                  <code>docker compose up -d</code>.
+                </p>
+                <p>
+                  Then save this as <code>.env</code> beside it, replacing the
+                  example values with your pair:
                 </p>
                 <div class="code-block">
                   <div class="code-top">
@@ -116,32 +177,43 @@
                   <pre
                     tabindex="0"
                     role="group"
-                    aria-label="Example .env file with Telegram API credentials"
+                    aria-label="Example .env file with Telegram API credentials and port"
                   ><code>TG_API_ID=1234567
 TG_API_HASH=0123456789abcdef0123456789abcdef
-# Optional: PORT=8080</code></pre>
+PORT=8080
+ARCHIVE_PUBLIC_URL=http://localhost:8080/miniapp/
+# Optional, when using the whisper profile:
+# WHISPER_MODEL=ggml-small-q5_1.bin</code></pre>
                 </div>
+                <p>
+                  If you change <code>PORT</code>, change
+                  <code>ARCHIVE_PUBLIC_URL</code> to the same host and port.
+                </p>
               </li>
 
               <li class="step">
-                <h3>Start the archive and sign in</h3>
+                <h3>Start the stack and sign in</h3>
                 <p>
-                  From the repository root, build and start the archive service:
+                  From the same directory, create the mount points and start the
+                  published image:
                 </p>
                 <div class="code-block">
                   <div class="code-top">
-                    <span class="code-label">shell</span>
+                    <span class="code-label">shell · start</span>
                   </div>
                   <pre
                     tabindex="0"
                     role="group"
-                    aria-label="Start the archive service"
-                  ><code>docker compose up -d --build archive</code></pre>
+                    aria-label="Create folders and start the archive with Docker Compose"
+                  ><code>mkdir -p data media secrets
+docker compose up -d</code></pre>
                 </div>
                 <p>
-                  Open
+                  Compose pulls
+                  <code>ghcr.io/drushadrusha/telegram-archive:latest</code> and
+                  serves the app. Open
                   <a href="http://127.0.0.1:8080/">http://127.0.0.1:8080/</a>
-                  (or the host port you set) and go to the
+                  (or the host port you chose) and go to the
                   <strong>System</strong> folder. Open
                   <strong>Chat Archive</strong>. If you did not set credentials
                   in <code>.env</code>, enter them under
@@ -153,6 +225,12 @@ TG_API_HASH=0123456789abcdef0123456789abcdef
                   The job moves through Scanning, Downloading and Verifying.
                   Backups are manual and run one at a time; leave the container
                   running while a job is in progress.
+                </p>
+                <p>
+                  Check the stack with <code>docker compose ps</code> and follow
+                  its log with <code>docker compose logs -f archive</code>. Stop
+                  it with <code>docker compose down</code>; your data stays in
+                  the mounted directories.
                 </p>
               </li>
             </ol>
@@ -333,19 +411,33 @@ TG_API_HASH=0123456789abcdef0123456789abcdef
 
             <div class="callout">
               <p>
-                <strong>Transcription is optional.</strong> Start the included
-                Whisper sidecar:
-              </p>
-              <p class="callout-command">
-                <code>docker compose --profile whisper up -d</code>
-              </p>
-              <p>
-                Then press <strong>Test</strong> in Settings.
-                <code>WHISPER_URL</code> defaults to
-                <code>http://whisper:8080/inference</code> in Compose. Without
-                it, voice and video notes are not transcribed.
+                <strong>Transcription is optional.</strong> The Compose file
+                includes a <code>whisper</code> profile that needs a whisper.cpp
+                model in <code>data/whisper/</code>. Download the default model:
               </p>
             </div>
+            <div class="code-block">
+              <div class="code-top">
+                <span class="code-label">shell · whisper</span>
+              </div>
+              <pre
+                tabindex="0"
+                role="group"
+                aria-label="Download a Whisper model and start the optional profile"
+              ><code>mkdir -p data/whisper
+curl -L --fail -o data/whisper/ggml-small-q5_1.bin \
+  https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small-q5_1.bin
+
+docker compose --profile whisper up -d</code></pre>
+            </div>
+            <p>
+              Then press <strong>Test</strong> in Settings.
+              <code>WHISPER_URL</code> defaults to
+              <code>http://whisper:8080/inference</code>, and
+              <code>WHISPER_MODEL</code> defaults to
+              <code>ggml-small-q5_1.bin</code>. Without a Whisper server, voice
+              and video notes are not transcribed.
+            </p>
 
             <h3>Access security</h3>
             <p>
@@ -397,22 +489,23 @@ TG_API_HASH=0123456789abcdef0123456789abcdef
             </p>
 
             <h3 id="updating">Updating</h3>
-            <p>From a source checkout, rebuild and recreate the service:</p>
+            <p>Pull the newer image and recreate the stack:</p>
             <div class="code-block">
               <div class="code-top">
-                <span class="code-label">shell</span>
+                <span class="code-label">shell · update</span>
               </div>
               <pre
                 tabindex="0"
                 role="group"
-                aria-label="Rebuild the archive service"
-              ><code>docker compose up -d --build archive</code></pre>
+                aria-label="Pull the latest published image and recreate the archive"
+              ><code>docker compose pull archive
+docker compose up -d</code></pre>
             </div>
             <p>
-              If your Compose file uses a published image instead, run
-              <code>docker compose up -d --pull always archive</code>. The
-              mounted data, media and secrets directories survive container
-              recreation. Back them up before changing versions.
+              If you use the Whisper profile, add
+              <code>--profile whisper</code> to both commands. The mounted data,
+              media and secrets directories survive container recreation. Back
+              them up before changing versions.
             </p>
 
             <h3 id="proxy">Reverse proxy and HTTPS</h3>
@@ -427,10 +520,10 @@ TG_API_HASH=0123456789abcdef0123456789abcdef
 
             <h3 id="environment">Environment reference</h3>
             <p>
-              The defaults below come from the bundled Compose file. Variables
-              marked <code>.env</code> are read by Compose; optional proxy, auth
-              and AI variables must also be added to the archive service's
-              <code>environment</code>.
+              The defaults below come from the Compose file in Quick start.
+              Variables marked <code>.env</code> are read by Compose; optional
+              proxy, auth and AI variables must also be added to the archive
+              service's <code>environment</code>.
             </p>
             <div
               class="table-scroll"
@@ -485,6 +578,16 @@ TG_API_HASH=0123456789abcdef0123456789abcdef
                     </td>
                   </tr>
                   <tr>
+                    <th scope="row"><code>WHISPER_MODEL</code></th>
+                    <td data-label="Set in"><code>.env</code></td>
+                    <td data-label="Purpose">
+                      Model filename expected by the optional
+                      <code>whisper</code> profile in
+                      <code>data/whisper/</code>. Default
+                      <code>ggml-small-q5_1.bin</code>.
+                    </td>
+                  </tr>
+                  <tr>
                     <th scope="row">
                       <code>ARCHIVE_DATA</code>, <code>ARCHIVE_MEDIA</code>
                     </th>
@@ -531,9 +634,9 @@ TG_API_HASH=0123456789abcdef0123456789abcdef
               </table>
             </div>
             <p>
-              The repository's <code>compose.yaml</code> and
-              <code>README.md</code> remain the source of truth for less common
-              deployment settings and their comments.
+              For changes not covered here, edit the Compose file from Quick
+              start and recreate the stack with
+              <code>docker compose up -d</code>.
             </p>
           </section>
 
