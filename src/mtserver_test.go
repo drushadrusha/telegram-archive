@@ -51,7 +51,7 @@ func TestArchiveTCP(t *testing.T) {
 		t.Fatal("login token reused")
 	}
 	dialogs, err := client.dialogs(ctx)
-	if err != nil || len(dialogs) != 3 {
+	if err != nil || len(dialogs) != 3+len(localLogChannelIDs)+4 {
 		t.Fatal(dialogs, err)
 	}
 	msgs, err := client.history(ctx, "g11", 0)
@@ -126,7 +126,7 @@ func TestTelegramClientAgainstArchive(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		if page.(*tg.MessagesDialogsSlice).Count != 2 {
+		if page.(*tg.MessagesDialogsSlice).Count != 2+len(localLogChannelIDs)+4 {
 			t.Errorf("incorrect dialog count")
 		}
 		page, err = api.MessagesGetDialogs(ctx, &tg.MessagesGetDialogsRequest{OffsetPeer: inputPeer("c9"), OffsetID: 17, OffsetDate: 300, Limit: 1})
@@ -140,7 +140,7 @@ func TestTelegramClientAgainstArchive(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		photo := history.(*tg.MessagesMessagesSlice).Messages[0].(*tg.Message).Media.(*tg.MessageMediaPhoto).Photo.(*tg.Photo)
+		photo := history.(*tg.MessagesChannelMessages).Messages[0].(*tg.Message).Media.(*tg.MessageMediaPhoto).Photo.(*tg.Photo)
 		result, err := api.UploadGetFile(ctx, &tg.UploadGetFileRequest{Location: &tg.InputPhotoFileLocation{ID: photo.ID, ThumbSize: photo.Sizes[0].GetType()}, Limit: 4096})
 		if err != nil {
 			return err
@@ -191,8 +191,15 @@ func TestMTPairingScope(t *testing.T) {
 	defer reader.cancel()
 	dialogs, err := reader.dialogs(ctx)
 	check(err)
-	if len(dialogs) != 1 || dialogs[0]["id"] != "u42" {
-		t.Fatal("cross-account dialogs")
+	var found bool
+	for _, dialog := range dialogs {
+		if dialog["id"] == "u43" {
+			t.Fatal("dialog from the main account leaked into the paired account")
+		}
+		found = found || dialog["id"] == "u42"
+	}
+	if !found {
+		t.Fatal("paired account dialog is missing")
 	}
 	if _, err = reader.history(ctx, "u43", 0); !tgerr.Is(err, "PEER_ID_INVALID") {
 		t.Fatal("cross-account history", err)

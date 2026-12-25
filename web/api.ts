@@ -151,23 +151,27 @@ export function miniAppAuthHeaders(): Record<string, string> {
   const tok = sessionStorage.getItem(MAUTH_KEY);
   return tok ? { "X-Archive-MAuth": tok } : {};
 }
-export async function api<T = unknown>(
+export async function apiResponse(
   path: string,
   body?: unknown,
   signal?: AbortSignal,
-): Promise<T> {
+): Promise<Response> {
   const authHeaders = miniAppAuthHeaders();
   const r = await fetch(
     (path.startsWith("auth/") ||
     path === "accounts" ||
     path === "settings/app" ||
+    path === "settings/tiles" ||
+    path === "tiles" ||
+    path.startsWith("tiles?") ||
     path.startsWith("mtproto/")
       ? "/api/"
       : base) + path,
     body === undefined
-      ? { signal, headers: authHeaders }
+      ? { signal, credentials: "same-origin", headers: authHeaders }
       : {
           method: "POST",
+          credentials: "same-origin",
           headers: {
             "Content-Type": "application/json",
             "X-Archive": "1",
@@ -180,6 +184,15 @@ export async function api<T = unknown>(
     if (r.status === 401) window.dispatchEvent(new Event("locked"));
     throw Error((await r.text()).trim());
   }
+  return r;
+}
+
+export async function api<T = unknown>(
+  path: string,
+  body?: unknown,
+  signal?: AbortSignal,
+): Promise<T> {
+  const r = await apiResponse(path, body, signal);
   return r.json();
 }
 export const bytes = (n: number) => {

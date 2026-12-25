@@ -26,14 +26,15 @@ import (
 const archiveDC = 2
 
 type connectionProfile struct {
-	PublicKey string `json:"publicKey"`
-	Token     []byte `json:"token"`
-	Expires   int64  `json:"expires"`
-	Layer     int    `json:"layer"`
-	DC        int    `json:"dc"`
-	WSURL     string `json:"wsUrl,omitempty"`
-	UserID    int64  `json:"userId,omitempty"`
-	BootID    string `json:"bootId,omitempty"`
+	PublicKey string      `json:"publicKey"`
+	Token     []byte      `json:"token"`
+	Expires   int64       `json:"expires"`
+	Layer     int         `json:"layer"`
+	DC        int         `json:"dc"`
+	WSURL     string      `json:"wsUrl,omitempty"`
+	UserID    int64       `json:"userId,omitempty"`
+	BootID    string      `json:"bootId,omitempty"`
+	Tiles     *TileConfig `json:"tiles,omitempty"`
 }
 type grant struct {
 	account, cookie string
@@ -389,6 +390,8 @@ func mtTicket(r *http.Request, account string) connectionProfile {
 	}
 	profile.WSURL = wsURLFromRequest(r)
 	profile.BootID = currentBootID()
+	tiles := currentTileConfig()
+	profile.Tiles = &tiles
 	dir := ""
 	if account != "main" {
 		dir = filepath.Join("accounts", account)

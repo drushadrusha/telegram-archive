@@ -1,7 +1,8 @@
+import { Sticker, Icon } from "./telegramUI";
 import { emojiText } from "./emoji";
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { Check, Play, X } from "lucide-react";
-import { api, base, miniAppAuthHeaders } from "./api";
+import { Check, Play } from "lucide-react";
+import { api, apiResponse, base, miniAppAuthHeaders } from "./api";
 import {
   useTelegramBackButton,
   useTelegramMainButton,
@@ -36,7 +37,80 @@ function CheckIcon() {
 }
 
 function CloseIcon() {
-  return <X size={20} strokeWidth={2.2} aria-hidden="true" />;
+  return <Icon name="close" />;
+}
+
+// Media elements cannot send X-Archive-MAuth. For authenticated requests
+// keep the token in the request header and expose only a local blob URL.
+function useStoryBlob(path: string, mime: string) {
+  const [result, setResult] = useState({ path: "", src: "", error: "" });
+  useEffect(() => {
+    if (!path) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    let src = "";
+    apiResponse(path, undefined, signal)
+      .then((response) => response.blob())
+      .then((blob) => {
+        if (signal.aborted) return;
+        src = URL.createObjectURL(blob.slice(0, blob.size, mime));
+        setResult({ path, src, error: "" });
+      })
+      .catch((e) => {
+        if (!signal.aborted) setResult({ path, src: "", error: e.message });
+      });
+    return () => {
+      controller.abort();
+      if (src) URL.revokeObjectURL(src);
+    };
+  }, [path, mime]);
+  return result.path === path ? result : { src: "", error: "" };
+}
+
+function StoryThumbnail({ mediaKey, video, thumb }: {
+  mediaKey: string;
+  video: boolean;
+  thumb: string;
+}) {
+  const ref = useRef<HTMLSpanElement>(null);
+  const [visible, setVisible] = useState(false);
+  const path = mediaKey ? "media/" + encodeURIComponent(mediaKey) : "";
+  const needsHeader = !!path && !!miniAppAuthHeaders()["X-Archive-MAuth"];
+  useEffect(() => {
+    if (!needsHeader || !ref.current) return;
+    const observer = new IntersectionObserver(
+      ([entry]) => setVisible(entry.isIntersecting),
+      { rootMargin: "320px 0px" },
+    );
+    observer.observe(ref.current);
+    return () => observer.disconnect();
+  }, [needsHeader]);
+
+  // Use the server's cached JPEG poster instead of downloading every video.
+  const blob = useStoryBlob(
+    needsHeader && visible ? path + (video ? "?preview=image" : "") : "",
+    "image/jpeg",
+  );
+  const direct = path && !needsHeader ? base + path : "";
+  const image = blob.src || direct || thumb;
+  return (
+    <span ref={ref} className="storyTilePlaceholder">
+      {direct && video ? (
+        <video
+          className="storyTileVideo"
+          muted
+          playsInline
+          preload="metadata"
+          poster={thumb || undefined}
+          src={direct + "#t=0.1"}
+        />
+      ) : image ? (
+        <img loading="lazy" src={image} alt="" />
+      ) : video ? (
+        <PlayIcon />
+      ) : null}
+    </span>
+  );
 }
 
 function Preview({
@@ -54,38 +128,19 @@ function Preview({
 }) {
   useTelegramBackButton(close);
   const dialog = useRef<HTMLDialogElement>(null);
-  const directSrc = story.key ? base + "media/" + story.key : "";
-  const [src, setSrc] = useState(directSrc);
-  const [error, setError] = useState("");
+  const path = story.key
+    ? "media/" + encodeURIComponent(story.key)
+    : "stories/preview?id=" + story.id;
+  const direct = story.key && !miniAppAuthHeaders()["X-Archive-MAuth"];
+  const { src: blobSrc, error } = useStoryBlob(
+    direct ? "" : path,
+    story.kind === "Photos" ? "image/jpeg" : "video/mp4",
+  );
+  const src = direct ? base + path : blobSrc;
 
   useEffect(() => {
     dialog.current?.showModal();
-    if (story.key) {
-      setSrc(base + "media/" + story.key);
-      return;
-    }
-    const controller = new AbortController();
-    let url = "";
-    async function load() {
-      const res = await fetch(base + "stories/preview?id=" + story.id, {
-        signal: controller.signal,
-        headers: miniAppAuthHeaders(),
-      });
-      if (!res.ok) throw Error(await res.text());
-      const blob = await res.blob();
-      if (controller.signal.aborted) return;
-      const mime = story.kind === "Photos" ? "image/jpeg" : "video/mp4";
-      url = URL.createObjectURL(blob.slice(0, blob.size, mime));
-      setSrc(url);
-    }
-    load().catch((e) => {
-      if (!controller.signal.aborted) setError(e.message);
-    });
-    return () => {
-      controller.abort();
-      if (url) URL.revokeObjectURL(url);
-    };
-  }, [story]);
+  }, []);
 
   return (
     <dialog
@@ -159,7 +214,7 @@ function Preview({
             )}
             {!isSaved && (
               <button
-                className="storyViewerSaveBtn"
+                className="primary"
                 disabled={busy}
                 onClick={() => onSave(story.id)}
               >
@@ -345,7 +400,7 @@ export function StoryArchivePanel({
     return Array.from(byId.values()).sort((a, b) => b.id - a.id);
   }, [connected, live, saved, next]);
 
-  useTelegramMainButton(
+  const { nativeMain } = useTelegramMainButton(
     connected && selected.length > 0 && !preview,
     `Archive selected (${selected.length})`,
     busy,
@@ -387,7 +442,8 @@ export function StoryArchivePanel({
         )}
 
         <div className="importerScroll storyScroll" ref={scrollRef}>
-          {(message || (busy && !list.length) || (!busy && !list.length)) && (
+          {!busy && !message && !list.length && <Sticker name="UtyanStories" />}
+          {(message || !list.length) && (
             <p className="storyStatus" role="status">
               {message ||
                 (busy
@@ -404,9 +460,6 @@ export function StoryArchivePanel({
               const isVideo = s.kind !== "Photos";
               const localKey = s.key || local?.key || "";
               const thumb = s.thumb || local?.thumb || "";
-              const fullPhotoSrc = !isVideo && localKey ? `${base}media/${localKey}` : "";
-              const videoPosterSrc =
-                isVideo && localKey ? `${base}media/${localKey}#t=0.1` : "";
               const date = new Date(s.date * 1000).toLocaleDateString(undefined, {
                 day: "numeric",
                 month: "short",
@@ -422,24 +475,7 @@ export function StoryArchivePanel({
                     aria-label={"Preview story " + s.id}
                     onClick={() => show(local ? { ...s, key: local.key, thumb: thumb || local.thumb, saved: true } : s)}
                   >
-                    {fullPhotoSrc ? (
-                      <img loading="lazy" src={fullPhotoSrc} alt="" />
-                    ) : videoPosterSrc ? (
-                      <video
-                        className="storyTileVideo"
-                        muted
-                        playsInline
-                        preload="metadata"
-                        poster={thumb || undefined}
-                        src={videoPosterSrc}
-                      />
-                    ) : thumb ? (
-                      <img loading="lazy" src={thumb} alt="" />
-                    ) : (
-                      <div className="storyTilePlaceholder">
-                        {isVideo ? <PlayIcon /> : null}
-                      </div>
-                    )}
+                    <StoryThumbnail mediaKey={localKey} video={isVideo} thumb={thumb} />
 
                     {isVideo && (
                       <span className="storyVideoBadge" aria-label="Video">
@@ -509,10 +545,10 @@ export function StoryArchivePanel({
           )}
         </div>
 
-        {connected && selected.length > 0 && (
+        {!nativeMain && connected && selected.length > 0 && (
           <div className="storyBottomBar">
             <button
-              className="storyArchiveBtn"
+              className="primary"
               disabled={busy}
               onClick={() => saveIDs(selected)}
             >

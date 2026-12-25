@@ -2,27 +2,29 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   AlertTriangle,
   Check,
-  ChevronRight,
   Eye,
   EyeOff,
-  Languages,
   LockKeyhole,
-  Mic,
   RefreshCw,
   RotateCcw,
   Save,
-  Sparkles,
   Trash2,
 } from "lucide-react";
 import { api, setMiniAppAuthToken } from "./api";
+import { PageSlider } from "./pageSlider";
+import { Icon } from "./telegramUI";
 import { Loading } from "./loading";
+import {
+  DEFAULT_TILE_PRESETS,
+  updateCachedTileConfig,
+  type TileConfig,
+  type TilePreset,
+} from "./tiles";
 import {
   telegramClose,
   useTelegramBackButton,
   useTelegramMainButton,
-  useTelegramWebAppTheme,
 } from "./telegramWebApp";
-import { Wallpaper, readWallpaper } from "./wallpaper";
 import s from "./settings.module.css";
 
 type SpeechStats = {
@@ -46,6 +48,12 @@ type AppSettings = {
   basicAuthUser: string;
   hasBasicAuthPass: boolean;
   basicAuthEnvLocked: boolean;
+  tileProvider?: string;
+  tileUrl?: string;
+  tileEnv?: string;
+  tileAttribution?: string;
+  tilePresets?: TilePreset[];
+  tiles?: TileConfig;
 };
 
 type Snapshot = {
@@ -55,20 +63,21 @@ type Snapshot = {
   llmModel: string;
   basicAuthEnabled: boolean;
   basicAuthUser: string;
+  tileProvider: string;
+  tileUrl: string;
+  tileAttribution: string;
 };
 
 type ProbeState = { ok: boolean; message: string } | null;
-type Section = null | "transcription" | "ai" | "translation" | "security";
+type Section = null | "transcription" | "ai" | "tiles" | "translation" | "security";
 
 export function SettingsApp() {
-  useTelegramWebAppTheme();
   const [section, setSection] = useState<Section>(null);
   useTelegramBackButton(() => {
     if (section !== null) setSection(null);
     else telegramClose();
   });
 
-  const [wallpaper] = useState(readWallpaper);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
 
@@ -94,6 +103,12 @@ export function SettingsApp() {
   const [passDirty, setPassDirty] = useState(false);
   const [showBasicPass, setShowBasicPass] = useState(false);
 
+  const [tilePresets, setTilePresets] = useState<TilePreset[]>(DEFAULT_TILE_PRESETS);
+  const [tileProvider, setTileProvider] = useState("tileservers");
+  const [tileUrl, setTileUrl] = useState("");
+  const [tileEnv, setTileEnv] = useState("");
+  const [tileAttribution, setTileAttribution] = useState("");
+
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
 
   const [busy, setBusy] = useState(false);
@@ -112,6 +127,8 @@ export function SettingsApp() {
   const [whisperProbing, setWhisperProbing] = useState(false);
   const [llmProbe, setLlmProbe] = useState<ProbeState>(null);
   const [llmProbing, setLlmProbing] = useState(false);
+  const [tileProbe, setTileProbe] = useState<ProbeState>(null);
+  const [tileProbing, setTileProbing] = useState(false);
 
   const applyLoaded = useCallback((res: AppSettings) => {
     const snap: Snapshot = {
@@ -121,6 +138,9 @@ export function SettingsApp() {
       llmModel: res.llmModel || "",
       basicAuthEnabled: Boolean(res.basicAuthEnabled),
       basicAuthUser: res.basicAuthUser || "",
+      tileProvider: res.tileProvider || "tileservers",
+      tileUrl: res.tileUrl || "",
+      tileAttribution: res.tileAttribution || "",
     };
     setSnapshot(snap);
     setWhisperUrl(snap.whisperUrl);
@@ -140,6 +160,16 @@ export function SettingsApp() {
     setBasicAuthEnvLocked(Boolean(res.basicAuthEnvLocked));
     setPassDirty(false);
     setBasicAuthPass("");
+    if (Array.isArray(res.tilePresets) && res.tilePresets.length > 0) {
+      setTilePresets(res.tilePresets);
+    }
+    setTileProvider(snap.tileProvider);
+    setTileUrl(snap.tileUrl);
+    setTileEnv(res.tileEnv || "");
+    setTileAttribution(snap.tileAttribution);
+    if (res.tiles) {
+      updateCachedTileConfig(res.tiles);
+    }
   }, []);
 
   const loadSettings = useCallback(async () => {
@@ -189,7 +219,10 @@ export function SettingsApp() {
       keyDirty ||
       basicAuthEnabled !== snapshot.basicAuthEnabled ||
       basicAuthUser !== snapshot.basicAuthUser ||
-      passDirty
+      passDirty ||
+      tileProvider !== snapshot.tileProvider ||
+      tileUrl !== snapshot.tileUrl ||
+      tileAttribution !== snapshot.tileAttribution
     );
   }, [
     snapshot,
@@ -201,6 +234,9 @@ export function SettingsApp() {
     basicAuthEnabled,
     basicAuthUser,
     passDirty,
+    tileProvider,
+    tileUrl,
+    tileAttribution,
   ]);
 
   const authWillChange = useMemo(() => {
@@ -234,6 +270,10 @@ export function SettingsApp() {
     setBasicAuthUser(snapshot.basicAuthUser);
     setPassDirty(false);
     setBasicAuthPass("");
+    setTileProvider(snapshot.tileProvider);
+    setTileUrl(snapshot.tileUrl);
+    setTileAttribution(snapshot.tileAttribution);
+    setTileProbe(null);
     setSaveError("");
     setSaveMsg("");
   }, [snapshot]);
@@ -241,6 +281,11 @@ export function SettingsApp() {
   const save = useCallback(async () => {
     setSaveMsg("");
     setSaveError("");
+
+    if (tileProvider === "custom" && !tileUrl.trim() && !tileEnv) {
+      setSaveError("Enter a custom tile server URL or select a built-in provider.");
+      return;
+    }
 
     if (!basicAuthEnvLocked && basicAuthEnabled) {
       if (!basicAuthUser.trim()) {
@@ -265,22 +310,44 @@ export function SettingsApp() {
 
     setBusy(true);
     try {
-      const saved = await api<{ mauth?: string } | boolean>("settings/app", {
-        whisperUrl: whisperUrl.trim(),
-        translator,
-        autoTranscribe,
-        llmUrl: llmUrl.trim(),
-        llmModel: llmModel.trim(),
-        llmApiKey: keyDirty ? llmApiKey.trim() : "__KEEP__",
-        basicAuthEnabled,
-        basicAuthUser: basicAuthUser.trim(),
-        basicAuthPass: passDirty ? basicAuthPass : "__KEEP__",
-      });
+      const saved = await api<{ mauth?: string; tiles?: TileConfig } | boolean>(
+        "settings/app",
+        {
+          whisperUrl: whisperUrl.trim(),
+          translator,
+          autoTranscribe,
+          llmUrl: llmUrl.trim(),
+          llmModel: llmModel.trim(),
+          llmApiKey: keyDirty ? llmApiKey.trim() : "__KEEP__",
+          basicAuthEnabled,
+          basicAuthUser: basicAuthUser.trim(),
+          basicAuthPass: passDirty ? basicAuthPass : "__KEEP__",
+          tileProvider,
+          tileUrl: tileUrl.trim(),
+          tileAttribution: tileAttribution.trim(),
+        },
+      );
       if (saved && typeof saved === "object" && saved.mauth) {
         setMiniAppAuthToken(saved.mauth);
       } else if (!basicAuthEnabled && !basicAuthEnvLocked) {
         setMiniAppAuthToken("");
       }
+      if (saved && typeof saved === "object" && saved.tiles) {
+        updateCachedTileConfig(saved.tiles);
+        if (saved.tiles.provider === "custom" && tileUrl.trim()) {
+          setTileUrl(saved.tiles.template);
+        }
+      }
+      if (window.parent && window.parent !== window) {
+        window.parent.postMessage({ type: "archive-tiles-updated" }, "*");
+      }
+      const savedTileUrl =
+        saved &&
+        typeof saved === "object" &&
+        saved.tiles?.provider === "custom" &&
+        tileUrl.trim()
+          ? saved.tiles.template
+          : tileUrl.trim();
       const nextSnap: Snapshot = {
         whisperUrl: whisperUrl.trim(),
         autoTranscribe,
@@ -288,6 +355,9 @@ export function SettingsApp() {
         llmModel: llmModel.trim(),
         basicAuthEnabled,
         basicAuthUser: basicAuthUser.trim(),
+        tileProvider,
+        tileUrl: savedTileUrl,
+        tileAttribution: tileAttribution.trim(),
       };
       setSnapshot(nextSnap);
       if (keyDirty) {
@@ -321,12 +391,20 @@ export function SettingsApp() {
     llmModel,
     keyDirty,
     llmApiKey,
+    tileProvider,
+    tileUrl,
+    tileEnv,
+    tileAttribution,
     refreshStats,
   ]);
 
-  useTelegramMainButton(isDirty && !loading && !loadError, "Save settings", busy, () => {
-    void save();
-  });
+  const { nativeMain, nativeSecondary } = useTelegramMainButton(
+    isDirty && !loading && !loadError,
+    "Save settings",
+    busy,
+    () => void save(),
+    { text: "Discard", onClick: discardChanges },
+  );
 
   async function runEnqueueAll() {
     setConfirmQueue(false);
@@ -373,11 +451,28 @@ export function SettingsApp() {
     }
   }
 
-  async function testConnection(kind: "whisper" | "llm") {
-    const isWhisper = kind === "whisper";
-    const setProbing = isWhisper ? setWhisperProbing : setLlmProbing;
-    const setProbe = isWhisper ? setWhisperProbe : setLlmProbe;
-    const url = (isWhisper ? whisperUrl : llmUrl).trim();
+  async function testConnection(kind: "whisper" | "llm" | "tiles") {
+    const setProbing =
+      kind === "whisper"
+        ? setWhisperProbing
+        : kind === "llm"
+          ? setLlmProbing
+          : setTileProbing;
+    const setProbe =
+      kind === "whisper"
+        ? setWhisperProbe
+        : kind === "llm"
+          ? setLlmProbe
+          : setTileProbe;
+    const selectedPreset = tilePresets.find((p) => p.id === tileProvider);
+    const url =
+      kind === "whisper"
+        ? whisperUrl.trim()
+        : kind === "llm"
+          ? llmUrl.trim()
+          : tileProvider === "custom"
+            ? (tileUrl.trim() || tileEnv)
+            : (selectedPreset?.template || "");
     setProbing(true);
     setProbe(null);
     try {
@@ -393,16 +488,21 @@ export function SettingsApp() {
     }
   }
 
+  const activeTileLabel = useMemo(() => {
+    if (tileProvider === "custom") return "Custom";
+    return tilePresets.find((p) => p.id === tileProvider)?.name || "TileServers.com";
+  }, [tileProvider, tilePresets]);
+
   const total = stats ? stats.done + stats.queued + stats.pending + stats.failed : 0;
   const donePct = stats && total > 0 ? Math.round((stats.done / total) * 100) : 0;
   const pct = (n: number) => (total > 0 ? `${(n / total) * 100}%` : "0%");
 
   return (
     <>
-      <Wallpaper value={wallpaper} />
       <div className="importerShell">
         <div className="importerPanel">
           <div className={s.shell}>
+            <PageSlider name={section ?? "settings"} depth={section ? 1 : 0}>
             <div className={s.scroll}>
               {loading ? (
                 <div role="status" aria-live="polite">
@@ -438,9 +538,7 @@ export function SettingsApp() {
                         className={s.menuRow}
                         onClick={() => setSection("transcription")}
                       >
-                        <span className={`${s.iconBadge} ${s.iconRed}`} aria-hidden="true">
-                          <Mic size={16} />
-                        </span>
+                        <Icon name="microphone" />
                         <span className={s.menuLabel}>Transcription</span>
                         <span className={s.menuValue}>
                           {stats && total > 0
@@ -449,7 +547,7 @@ export function SettingsApp() {
                               ? "Auto"
                               : "Off"}
                         </span>
-                        <ChevronRight size={18} className={s.menuChevron} />
+                        <Icon name="next" size={20} />
                       </button>
 
                       <button
@@ -457,14 +555,23 @@ export function SettingsApp() {
                         className={s.menuRow}
                         onClick={() => setSection("ai")}
                       >
-                        <span className={`${s.iconBadge} ${s.iconPurple}`} aria-hidden="true">
-                          <Sparkles size={16} />
-                        </span>
+                        <Icon name="bots" />
                         <span className={s.menuLabel}>Archive AI</span>
                         <span className={s.menuValue}>
                           {llmUrl || llmEnv ? "Connected" : "Search only"}
                         </span>
-                        <ChevronRight size={18} className={s.menuChevron} />
+                        <Icon name="next" size={20} />
+                      </button>
+
+                      <button
+                        type="button"
+                        className={s.menuRow}
+                        onClick={() => setSection("tiles")}
+                      >
+                        <Icon name="location" />
+                        <span className={s.menuLabel}>Map Tiles</span>
+                        <span className={s.menuValue}>{activeTileLabel}</span>
+                        <Icon name="next" size={20} />
                       </button>
 
                       <button
@@ -472,12 +579,10 @@ export function SettingsApp() {
                         className={s.menuRow}
                         onClick={() => setSection("translation")}
                       >
-                        <span className={`${s.iconBadge} ${s.iconBlue}`} aria-hidden="true">
-                          <Languages size={16} />
-                        </span>
+                        <Icon name="language" />
                         <span className={s.menuLabel}>Translation</span>
                         <span className={s.menuValue}>MyMemory</span>
-                        <ChevronRight size={18} className={s.menuChevron} />
+                        <Icon name="next" size={20} />
                       </button>
 
                       <button
@@ -485,14 +590,12 @@ export function SettingsApp() {
                         className={s.menuRow}
                         onClick={() => setSection("security")}
                       >
-                        <span className={`${s.iconBadge} ${s.iconGray}`} aria-hidden="true">
-                          <LockKeyhole size={16} />
-                        </span>
+                        <Icon name="lock" />
                         <span className={s.menuLabel}>Access Security</span>
                         <span className={s.menuValue}>
                           {basicAuthEnabled || basicAuthEnvLocked ? "On" : "Off"}
                         </span>
-                        <ChevronRight size={18} className={s.menuChevron} />
+                        <Icon name="next" size={20} />
                       </button>
                     </div>
                   )}
@@ -502,9 +605,7 @@ export function SettingsApp() {
                   <section className={s.section} aria-labelledby="sec-whisper">
                     <div className={s.sectionHead}>
                       <h2 id="sec-whisper" className={s.sectionTitle}>
-                        <span className={`${s.iconBadge} ${s.iconRed}`} aria-hidden="true">
-                          <Mic size={16} />
-                        </span>
+                        <Icon name="microphone" />
                         Transcription
                       </h2>
                     </div>
@@ -742,9 +843,7 @@ export function SettingsApp() {
                   <section className={s.section} aria-labelledby="sec-ai">
                     <div className={s.sectionHead}>
                       <h2 id="sec-ai" className={s.sectionTitle}>
-                        <span className={`${s.iconBadge} ${s.iconPurple}`} aria-hidden="true">
-                          <Sparkles size={16} />
-                        </span>
+                        <Icon name="bots" />
                         Archive AI (@archive_ai_bot)
                       </h2>
                     </div>
@@ -798,7 +897,7 @@ export function SettingsApp() {
                           )}
                         </div>
 
-                        <div className={s.field} style={{ marginTop: 10 }}>
+                        <div className={s.field}>
                           <label htmlFor="llm-model" className={s.fieldLabel}>
                             Model
                           </label>
@@ -819,7 +918,7 @@ export function SettingsApp() {
                           />
                         </div>
 
-                        <div className={s.field} style={{ marginTop: 10 }}>
+                        <div className={s.field}>
                           <label htmlFor="llm-key" className={s.fieldLabel}>
                             API Key (optional)
                           </label>
@@ -880,13 +979,157 @@ export function SettingsApp() {
                   </section>
                   )}
 
+                  {/* 2b. Map Tiles */}
+                  {section === "tiles" && (
+                  <section className={s.section} aria-labelledby="sec-tiles">
+                    <div className={s.sectionHead}>
+                      <h2 id="sec-tiles" className={s.sectionTitle}>
+                        <Icon name="location" />
+                        Map Tiles
+                      </h2>
+                      <button
+                        type="button"
+                        className={s.secondary}
+                        disabled={
+                          tileProbing ||
+                          (tileProvider === "custom" && !tileUrl.trim() && !tileEnv)
+                        }
+                        onClick={() => void testConnection("tiles")}
+                      >
+                        {tileProbing ? "Testing…" : "Test"}
+                      </button>
+                    </div>
+
+                    <div
+                      className={s.radioList}
+                      role="radiogroup"
+                      aria-labelledby="sec-tiles"
+                    >
+                      {tilePresets.map((preset) => (
+                        <label key={preset.id} className={s.radioRow}>
+                          <input
+                            type="radio"
+                            name="tileProvider"
+                            value={preset.id}
+                            className={s.radioInput}
+                            checked={tileProvider === preset.id}
+                            onChange={() => {
+                              setTileProvider(preset.id);
+                              setTileProbe(null);
+                              setSaveMsg("");
+                              setSaveError("");
+                            }}
+                          />
+                          <span className={s.radioBody}>
+                            <span className={s.providerName}>{preset.name}</span>
+                            <span className={s.providerSub}>{preset.subtitle}</span>
+                          </span>
+                        </label>
+                      ))}
+
+                      <label className={s.radioRow}>
+                        <input
+                          type="radio"
+                          name="tileProvider"
+                          value="custom"
+                          className={s.radioInput}
+                          checked={tileProvider === "custom"}
+                          onChange={() => {
+                            setTileProvider("custom");
+                            setTileProbe(null);
+                            setSaveMsg("");
+                            setSaveError("");
+                          }}
+                        />
+                        <span className={s.radioBody}>
+                          <span className={s.providerName}>Custom server</span>
+                          <span className={s.providerSub}>
+                            Self-hosted TileServer GL, MapTiler, Stadia, or XYZ URL
+                          </span>
+                        </span>
+                      </label>
+                    </div>
+
+                    {tileProvider === "custom" && (
+                      <>
+                        <div className={s.field}>
+                          <label htmlFor="tile-url" className={s.fieldLabel}>
+                            Tile server URL
+                          </label>
+                          <input
+                            id="tile-url"
+                            name="tileUrl"
+                            type="url"
+                            className={`input ${s.input}`}
+                            placeholder={
+                              tileEnv || "https://tiles.example.com/{z}/{x}/{y}.png"
+                            }
+                            value={tileUrl}
+                            onChange={(e) => {
+                              setTileUrl(e.target.value);
+                              setTileProbe(null);
+                              setSaveMsg("");
+                              setSaveError("");
+                            }}
+                            aria-describedby="tile-url-hint"
+                            spellCheck={false}
+                            autoComplete="off"
+                          />
+                          <p id="tile-url-hint" className={s.hint}>
+                            Supports <code>{"{z}/{x}/{y}"}</code> and optional{" "}
+                            <code>{"{s}"}</code> placeholders, or a base server URL
+                            {tileEnv ? ` (env default: ${tileEnv})` : ""}.
+                          </p>
+                        </div>
+
+                        <div className={s.field}>
+                          <label htmlFor="tile-attribution" className={s.fieldLabel}>
+                            Attribution (optional)
+                          </label>
+                          <input
+                            id="tile-attribution"
+                            name="tileAttribution"
+                            type="text"
+                            maxLength={120}
+                            className={`input ${s.input}`}
+                            placeholder="© OpenStreetMap contributors"
+                            value={tileAttribution}
+                            onChange={(e) => {
+                              setTileAttribution(e.target.value);
+                              setSaveMsg("");
+                              setSaveError("");
+                            }}
+                            autoComplete="off"
+                          />
+                        </div>
+                      </>
+                    )}
+
+                    {tileProbe && (
+                      <p
+                        role="status"
+                        className={tileProbe.ok ? s.okText : s.errText}
+                      >
+                        {tileProbe.ok ? (
+                          <Check size={15} />
+                        ) : (
+                          <AlertTriangle size={15} />
+                        )}
+                        {tileProbe.message}
+                      </p>
+                    )}
+
+                    <p className={s.hint}>
+                      Used for location previews in Telegram Web and Chat Archive.
+                    </p>
+                  </section>
+                  )}
+
                   {/* 3. Translation */}
                   {section === "translation" && (
                   <section className={s.section} aria-labelledby="sec-translation">
                     <h2 id="sec-translation" className={s.sectionTitle}>
-                      <span className={`${s.iconBadge} ${s.iconBlue}`} aria-hidden="true">
-                        <Languages size={16} />
-                      </span>
+                      <Icon name="language" />
                       Translation
                     </h2>
                     <div className={s.providerRow}>
@@ -909,9 +1152,7 @@ export function SettingsApp() {
                   <section className={s.section} aria-labelledby="sec-auth">
                     <div className={s.sectionHead}>
                       <h2 id="sec-auth" className={s.sectionTitle}>
-                        <span className={`${s.iconBadge} ${s.iconGray}`} aria-hidden="true">
-                          <LockKeyhole size={16} />
-                        </span>
+                        <Icon name="lock" />
                         Access Security
                       </h2>
                       {basicAuthEnvLocked && (
@@ -1056,8 +1297,9 @@ export function SettingsApp() {
                 </form>
               )}
             </div>
+            </PageSlider>
 
-            {!loading && !loadError && isDirty && (
+            {!loading && !loadError && isDirty && !nativeSecondary && (
               <div className={s.stickyBar}>
                 <button
                   type="button"
@@ -1067,7 +1309,7 @@ export function SettingsApp() {
                 >
                   Discard
                 </button>
-                <button
+                {!nativeMain && <button
                   type="button"
                   className={`primary ${s.savePrimary}`}
                   disabled={busy}
@@ -1076,7 +1318,7 @@ export function SettingsApp() {
                 >
                   <Save size={18} />
                   {busy ? "Saving…" : "Save settings"}
-                </button>
+                </button>}
               </div>
             )}
           </div>

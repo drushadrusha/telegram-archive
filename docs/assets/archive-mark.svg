@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" role="img" aria-labelledby="archive-mark-title archive-mark-desc">
+  <title id="archive-mark-title">Telegram Archive</title>
+  <desc id="archive-mark-desc">A white archive tray with a downward chevron on a blue disc.</desc>
+  <circle cx="60" cy="60" r="60" fill="#0088cc"/>
+  <rect x="33" y="28" width="54" height="64" rx="16" fill="#fff"/>
+  <path d="M39 43c5.7-5.7 12.8-8.6 21-8.6s15.3 2.9 21 8.6" fill="none" stroke="#0088cc" stroke-width="4.5" stroke-linecap="round"/>
+  <path d="m49 57 11 10 11-10" fill="none" stroke="#0088cc" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

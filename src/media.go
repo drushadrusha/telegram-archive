@@ -195,7 +195,8 @@ func refresh(ctx context.Context, c *telegram.Client, key string) error {
 			}
 		}
 	}
-	if val("select kind from files where key=?", key) == "Emoji" {
+	kind := val("select kind from files where key=?", key)
+	if kind == "Emoji" || kind == "Reactions" {
 		ds, e := c.API().MessagesGetCustomEmojiDocuments(ctx, []int64{number(key[1:])})
 		if e != nil {
 			return e
@@ -277,7 +278,7 @@ func verify(ctx context.Context, t *takeout.Client, id int64) error {
 	_, e = tx.Exec(`insert into messages select * from stage where true on conflict(chat,id) do update set body=excluded.body,date=excluded.date,text=excluded.text,raw=excluded.raw,layer=excluded.layer where messages.body<>excluded.body;
  insert or ignore into refs select * from pending;`)
 	check(e)
-	_, e = tx.Exec("update chats set archived=1,avatar=coalesce((select key from pending join files using(key) where pending.chat=chats.id and pending.id=0 and hash is not null limit 1),avatar) where id in(select value from json_each((select selected from jobs where id=?)))", id)
+	_, e = tx.Exec("update chats set archived=1,avatar=coalesce((select key from pending join files using(key) where pending.chat=chats.id and pending.id=0 and files.kind='Avatars' and hash is not null limit 1),avatar) where id in(select value from json_each((select selected from jobs where id=?)))", id)
 	check(e)
 	_, e = tx.Exec(`insert into roster_state(chat) select id from chats where kind in ('Group','Supergroup') and id in (select value from json_each((select selected from jobs where id=?))) on conflict(chat) do update set pending=1`, id)
 	check(e)

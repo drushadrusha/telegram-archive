@@ -19,7 +19,7 @@ import (
 
 const (
 	aiBotID      int64 = 777000104
-	aiBotPhotoID int64 = 7770001041
+	aiBotPhotoID int64 = 7770001042
 	aiBotMsgID         = 2000000004
 )
 
@@ -385,7 +385,7 @@ func (a *archiveRPC) appendAIBotMessage(out bool, text string, entities []tg.Mes
 	}
 	defer closeDB()
 	chatKey := fmt.Sprintf("u%d", aiBotID)
-	if _, err := wdb.Exec(`insert or ignore into chats(id,title,kind,archived,avatar) values(?, 'Archive AI', 'Private', 0, '')`, chatKey); err != nil {
+	if _, err := wdb.Exec(`insert or ignore into chats(id,title,kind,archived,avatar) values(?, 'Archive AI', 'Bot', 0, '')`, chatKey); err != nil {
 		return 0, nil, err
 	}
 	var nextID int
@@ -423,64 +423,6 @@ func (a *archiveRPC) appendAIBotMessage(out bool, text string, entities []tg.Mes
 		return 0, nil, err
 	}
 	return nextID, wire, nil
-}
-
-func (a *archiveRPC) aiBotHistory(q tg.MessagesGetHistoryRequest) (bin.Encoder, error) {
-	chatKey := fmt.Sprintf("u%d", aiBotID)
-	var msgs []tg.MessageClass
-	before := int64(1) << 40
-	if q.OffsetID > 0 {
-		before = int64(q.OffsetID)
-	}
-	limit := max(1, min(100, q.Limit))
-	rows, err := a.archive.Query(`select id, date, body, raw from messages where chat=? and id<? order by id desc limit ?`, chatKey, before, limit)
-	if err == nil {
-		defer rows.Close()
-		for rows.Next() {
-			var id, date int
-			var body string
-			var raw []byte
-			if rows.Scan(&id, &date, &body, &raw) != nil {
-				continue
-			}
-			if len(raw) > 0 {
-				if decoded, err := tg.DecodeMessage(&bin.Buffer{Buf: raw}); err == nil {
-					msgs = append(msgs, decoded)
-					continue
-				}
-			}
-			var m Message
-			_ = json.Unmarshal([]byte(body), &m)
-			msgs = append(msgs, &tg.Message{
-				ID:      id,
-				Out:     m.Out,
-				PeerID:  &tg.PeerUser{UserID: aiBotID},
-				FromID:  wirePeer(m.Sender),
-				Date:    date,
-				Message: m.Text,
-			})
-		}
-	}
-	if len(msgs) == 0 && before > aiBotMsgID {
-		msgs = append(msgs, archiveBotMessage(aiBotID))
-	}
-	return &tg.MessagesMessages{
-		Messages: msgs,
-		Users:    []tg.UserClass{archiveBotUser(aiBotID), a.user(a.self)},
-	}, nil
-}
-
-func (a *archiveRPC) aiBotTopMessage() *tg.Message {
-	chatKey := fmt.Sprintf("u%d", aiBotID)
-	var raw []byte
-	if a.archive.QueryRow(`select raw from messages where chat=? order by id desc limit 1`, chatKey).Scan(&raw) == nil && len(raw) > 0 {
-		if decoded, err := tg.DecodeMessage(&bin.Buffer{Buf: raw}); err == nil {
-			if m, ok := decoded.(*tg.Message); ok {
-				return m
-			}
-		}
-	}
-	return archiveBotMessage(aiBotID)
 }
 
 func envOr(k, fallback string) string {

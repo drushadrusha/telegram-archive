@@ -68,7 +68,7 @@ func TestScanConfirmResumeAndSearch(t *testing.T) {
 			text = "Changed message"
 		}
 		check(scan(ctx, c, tc, id, []string{"g7"}, true))
-		if n == 0 && val("select count(*) from messages") != "0" {
+		if n == 0 && val("select count(*) from messages where chat='g7'") != "0" {
 			t.Fatal("unconfirmed import")
 		}
 		control("/api/backups", Input{ID: id})
@@ -82,7 +82,7 @@ func TestScanConfirmResumeAndSearch(t *testing.T) {
 			t.Fatal("incomplete")
 		}
 	}
-	if val("select count(*) from messages") != "1" || val("select count(*) from versions") != "1" {
+	if val("select count(*) from messages where chat='g7'") != "1" || val("select count(*) from versions") != "1" {
 		t.Fatal("duplicate rows")
 	}
 	if len(readMessages(httptest.NewRequest("GET", "/api/archive/search?q=Changed", nil)).([]M)) != 1 {

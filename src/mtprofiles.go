@@ -75,6 +75,9 @@ func (a *archiveRPC) roster(key string, filter tg.ChannelParticipantsFilterClass
 }
 func (a *archiveRPC) channelMembers(q *tg.ChannelsGetParticipantsRequest) (*tg.ChannelsChannelParticipants, error) {
 	key := channelKey(q.Channel)
+	if cid, ok := a.isLogChannelKey(key); ok && isDebugChannel(cid) {
+		return debugParticipants(cid, a.user(a.self)), nil
+	}
 	members, err := a.roster(key, q.Filter)
 	if err != nil {
 		return nil, err
@@ -177,6 +180,9 @@ func (a *archiveRPC) linkedChatID(channelKey string) int64 {
 
 func (a *archiveRPC) discussionMessage(q *tg.MessagesGetDiscussionMessageRequest) (*tg.MessagesDiscussionMessage, error) {
 	chanKey := a.peerKey(q.Peer)
+	if cid, ok := a.isLogChannelKey(chanKey); ok && isDebugChannel(cid) {
+		return a.debugDiscussionMessage(q)
+	}
 	if !strings.HasPrefix(chanKey, "c") || q.MsgID <= 0 {
 		return nil, tgerr.New(400, "MSG_ID_INVALID")
 	}

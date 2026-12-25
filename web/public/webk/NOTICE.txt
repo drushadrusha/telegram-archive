@@ -1,0 +1,14 @@
+Telegram Web K, https://github.com/TelegramOrg/Telegram-web-k
+Revision 9d427e76a688569596e495ab43873bf05513c45e
+
+Includes stickers from public/assets/tgs (gzip compressed), icons extracted
+from public/assets/fonts/tgico.svg (web/tgico.json), and adaptations of
+src/scss/base.scss, fonts/_roboto.scss and partials for rows, sections,
+buttons, search, inputs and checkboxes in the archive Mini Apps.
+Telegram Web K is distributed under GPLv3. See LICENSE.
+
+Roboto by Google, from public/assets/fonts, Apache License 2.0.
+
+Local bot avatars in src/bot_*.png use tgico glyphs archive_filled,
+stories_archive, settings_filled and ai_filled with Web K colors.
+Regenerate with node scripts/build-bot-avatars.mjs (requires rsvg-convert).

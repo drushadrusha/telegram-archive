@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"log"
 	"os"
@@ -278,4 +280,124 @@ func loadRealWallPapers(ctx context.Context) (*tg.AccountWallPapers, bool) {
 		writeThemeCache("wallpapers", append([]byte(nil), buf.Buf...))
 	}
 	return res, true
+}
+
+func wallPaperMatchesInput(wp tg.WallPaperClass, input tg.InputWallPaperClass) bool {
+	if wp == nil || input == nil {
+		return false
+	}
+	switch q := input.(type) {
+	case *tg.InputWallPaperSlug:
+		if w, ok := wp.(*tg.WallPaper); ok && q.Slug != "" && w.Slug == q.Slug {
+			return true
+		}
+	case *tg.InputWallPaper:
+		if w, ok := wp.(*tg.WallPaper); ok && q.ID != 0 && w.ID == q.ID {
+			return true
+		}
+	case *tg.InputWallPaperNoFile:
+		if w, ok := wp.(*tg.WallPaperNoFile); ok && q.ID != 0 && w.ID == q.ID {
+			return true
+		}
+		if w, ok := wp.(*tg.WallPaper); ok && q.ID != 0 && w.ID == q.ID {
+			return true
+		}
+	}
+	return false
+}
+
+func wallPaperCacheKey(input tg.InputWallPaperClass) string {
+	switch q := input.(type) {
+	case *tg.InputWallPaperSlug:
+		if q.Slug == "" {
+			return ""
+		}
+		sum := sha256.Sum256([]byte("slug:" + q.Slug))
+		return "wp-" + hex.EncodeToString(sum[:8])
+	case *tg.InputWallPaper:
+		if q.ID == 0 {
+			return ""
+		}
+		return fmt.Sprintf("wp-id-%d", q.ID)
+	case *tg.InputWallPaperNoFile:
+		if q.ID == 0 {
+			return ""
+		}
+		return fmt.Sprintf("wp-nf-%d", q.ID)
+	}
+	return ""
+}
+
+func findCachedWallPaper(input tg.InputWallPaperClass) (tg.WallPaperClass, bool) {
+	if raw, ok := readThemeCache("wallpapers"); ok {
+		var aw tg.AccountWallPapers
+		if aw.Decode(&bin.Buffer{Buf: raw}) == nil {
+			for _, wp := range aw.Wallpapers {
+				if wallPaperMatchesInput(wp, input) {
+					return wp, true
+				}
+			}
+		}
+	}
+	if raw, ok := readThemeCache("themes-macos"); ok {
+		var at tg.AccountThemes
+		if at.Decode(&bin.Buffer{Buf: raw}) == nil {
+			for i := range at.Themes {
+				for j := range at.Themes[i].Settings {
+					wp := at.Themes[i].Settings[j].Wallpaper
+					if wallPaperMatchesInput(wp, input) {
+						return wp, true
+					}
+				}
+			}
+		}
+	}
+	if key := wallPaperCacheKey(input); key != "" {
+		if raw, ok := readThemeCache(key); ok {
+			if wp, err := tg.DecodeWallPaper(&bin.Buffer{Buf: raw}); err == nil && wp != nil {
+				return wp, true
+			}
+		}
+	}
+	for _, wp := range defaultArchiveWallPapers() {
+		if wallPaperMatchesInput(wp, input) {
+			return wp, true
+		}
+	}
+	return nil, false
+}
+
+func loadWallPaper(ctx context.Context, input tg.InputWallPaperClass) (tg.WallPaperClass, bool) {
+	if wp, ok := findCachedWallPaper(input); ok {
+		return wp, true
+	}
+	client := liveTelegramClient()
+	if client == nil {
+		return nil, false
+	}
+	// Populate catalogs if they have not been cached yet.
+	if _, ok := readThemeCache("wallpapers"); !ok {
+		loadRealWallPapers(ctx)
+	}
+	if _, ok := readThemeCache("themes-macos"); !ok {
+		loadRealThemes(ctx)
+	}
+	if wp, ok := findCachedWallPaper(input); ok {
+		return wp, true
+	}
+	// Fallback for an arbitrary slug/ID not in the standard lists: fetch once and cache locally.
+	fctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	got, err := client.API().AccountGetWallPaper(fctx, input)
+	if err != nil || got == nil {
+		return nil, false
+	}
+	local := rewriteWallPaperForLocal(fctx, client, got)
+	if key := wallPaperCacheKey(input); key != "" {
+		var buf bin.Buffer
+		if local.Encode(&buf) == nil {
+			writeThemeCache(key, append([]byte(nil), buf.Buf...))
+		}
+	}
+	return local, true
 }

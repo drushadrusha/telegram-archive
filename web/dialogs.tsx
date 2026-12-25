@@ -1,11 +1,10 @@
+import { Icon, Sticker } from "./telegramUI";
 import { emojiText } from "./emoji";
 import { Loading } from "./loading";
 import { base } from "./api";
 import { usePosition, ToBottom } from "./position";
 import React, { useEffect, useState, useRef } from "react";
 import {
-  ArrowLeft,
-  Check,
   RefreshCw,
   CloudCheck,
   Cloud,
@@ -13,11 +12,22 @@ import {
   Archive,
   ArrowRight,
 } from "lucide-react";
-import { api, day, time, warn, miniAppAuthHeaders, type Status, type Chat, type Msg } from "./api";
+import {
+  api,
+  day,
+  time,
+  warn,
+  miniAppAuthHeaders,
+  type Status,
+  type Chat,
+  type Msg,
+} from "./api";
 import { Avatar, Bubble } from "./bubble";
 import { useTelegramMainButton } from "./telegramWebApp";
 
 export function useDialogs(s: Status, active: boolean) {
+  const listTop = useRef(0);
+  const [filter, setFilter] = useState("All chats");
   const [items, set] = useState<Chat[]>([]),
     [selected, select] = useState(""),
     [chosen, choose] = useState<string[]>([]);
@@ -59,6 +69,9 @@ export function useDialogs(s: Status, active: boolean) {
   }, [online, active, loading, s.revision, job]);
   const current = items.find((c) => c.id === selected);
   return {
+    listTop,
+    filter,
+    setFilter,
     items,
     current,
     online,
@@ -146,12 +159,17 @@ export function DialogList({
   start: (ids: string[]) => void;
   error: string;
 }) {
-  const [filter, change] = useState("All chats");
-  useTelegramMainButton(
+  const { filter, listTop } = d;
+  const list = useRef<HTMLDivElement>(null);
+  React.useLayoutEffect(() => {
+    if (list.current) list.current.scrollTop = listTop.current;
+  }, [listTop]);
+  const { nativeMain, nativeSecondary } = useTelegramMainButton(
     d.chosen.length > 0,
     `Scan ${d.chosen.length} selected`,
     d.busy,
     () => start(d.chosen),
+    { text: "Clear", onClick: () => d.choose([]) },
   );
   const rows = d.items.filter(
     (c) =>
@@ -164,21 +182,25 @@ export function DialogList({
   return (
     <>
       <div className="dialogTools">
-        <select
-          aria-label="Filter Telegram chats"
-          value={filter}
-          onChange={(e) => change(e.target.value)}
-        >
-          {[
-            "All chats",
-            "Backed up",
-            "Not backed up",
-            "Incomplete",
-            "Telegram archive",
-          ].map((t) => (
-            <option key={t}>{t}</option>
-          ))}
-        </select>
+        <label className="dialogFilter">
+          {filter}
+          <Icon name="down" size={18} />
+          <select
+            aria-label="Filter Telegram chats"
+            value={filter}
+            onChange={(e) => d.setFilter(e.target.value)}
+          >
+            {[
+              "All chats",
+              "Backed up",
+              "Not backed up",
+              "Incomplete",
+              "Telegram archive",
+            ].map((t) => (
+              <option key={t}>{t}</option>
+            ))}
+          </select>
+        </label>
         <small>
           {d.loading ? (
             <Loading>Refreshing…</Loading>
@@ -191,14 +213,20 @@ export function DialogList({
         </button>
       </div>
       {error && <small className="error">{error}</small>}
-      <div className="list">
+      <div
+        className="list"
+        ref={list}
+        onScroll={(e) => {
+          listTop.current = e.currentTarget.scrollTop;
+        }}
+      >
         {rows.map((c) => {
           const checked = d.chosen.includes(c.id);
           const toggle = () =>
             d.choose((ids) =>
               checked ? ids.filter((id) => id !== c.id) : [...ids, c.id],
             );
-          const Icon =
+          const BackupIcon =
             c.backup === "Incomplete"
               ? CloudAlert
               : c.archived
@@ -207,9 +235,7 @@ export function DialogList({
           return (
             <div
               key={c.id}
-              className={
-                "dialogRow " + (c.id === d.current?.id ? "selected" : "")
-              }
+              className={checked ? "dialogRow checked" : "dialogRow"}
             >
               <button className="chat" onClick={() => d.select(c.id)}>
                 <Photo c={c} key={c.photo || c.id} />
@@ -226,7 +252,7 @@ export function DialogList({
                           : "")
                     }
                   >
-                    <Icon />
+                    <BackupIcon />
                     {backupLabel(c)}
                     {c.folder ? (
                       <Archive aria-label="In Telegram archive" />
@@ -251,32 +277,37 @@ export function DialogList({
                 onClick={toggle}
               >
                 <span className={"checkbox " + (checked ? "yes" : "")}>
-                  {checked && <Check />}
+                  {checked && <Icon name="check" />}
                 </span>
               </button>
             </div>
           );
         })}
         {!rows.length && (
-          <p className="empty">
+          <div className="empty">
             {d.loading ? (
               <Loading>Loading Telegram chats…</Loading>
             ) : (
-              "No chats found"
+              <>
+                <Sticker name="UtyanSearch" />
+                No chats found
+              </>
             )}
-          </p>
+          </div>
         )}
       </div>
-      {d.chosen.length > 0 && (
+      {d.chosen.length > 0 && !nativeSecondary && (
         <div className="scanBar">
           <button onClick={() => d.choose([])}>Clear</button>
-          <button
-            className="primary"
-            disabled={d.busy}
-            onClick={() => start(d.chosen)}
-          >
-            Scan {d.chosen.length} selected <ArrowRight />
-          </button>
+          {!nativeMain && (
+            <button
+              className="primary"
+              disabled={d.busy}
+              onClick={() => start(d.chosen)}
+            >
+              Scan {d.chosen.length} selected <ArrowRight />
+            </button>
+          )}
         </div>
       )}
     </>

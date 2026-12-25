@@ -9,33 +9,78 @@ import (
 )
 
 // seedSystemFolder creates a default editable/deletable "System" folder
-// containing all 4 built-in bots on a fresh archive database.
+// containing all built-in bots and log channels on a fresh archive database,
+// and appends log channels once to an existing System folder.
 func seedSystemFolder() {
-	if get("system_folder_seeded") == "1" {
+	if get("system_folder_seeded") != "1" {
+		if val("select count(*) from dialog_filters") != "0" {
+			set("system_folder_seeded", "1")
+		} else {
+			f := &tg.DialogFilter{
+				ID:       2,
+				Title:    tg.TextWithEntities{Text: "System"},
+				Emoticon: "🤖",
+				IncludePeers: []tg.InputPeerClass{
+					&tg.InputPeerUser{UserID: archiveBotID, AccessHash: archiveBotID},
+					&tg.InputPeerUser{UserID: storyBotID, AccessHash: storyBotID},
+					&tg.InputPeerUser{UserID: settingsBotID, AccessHash: settingsBotID},
+					&tg.InputPeerUser{UserID: aiBotID, AccessHash: aiBotID},
+					&tg.InputPeerChannel{ChannelID: importLogChannelID, AccessHash: importLogChannelID},
+					&tg.InputPeerChannel{ChannelID: whisperLogChannelID, AccessHash: whisperLogChannelID},
+					&tg.InputPeerChannel{ChannelID: debugShowcaseChannelID, AccessHash: debugShowcaseChannelID},
+				},
+			}
+			var buf bin.Buffer
+			if err := f.Encode(&buf); err == nil {
+				run(`insert into dialog_filters(id, position, raw) values(?, 0, ?)`, f.ID, buf.Buf)
+			}
+			set("system_folder_seeded", "1")
+			set("logs_added_to_system_folder", "1")
+			set("debug_added_to_system_folder", "1")
+			return
+		}
+	}
+	if get("logs_added_to_system_folder") == "1" && get("debug_added_to_system_folder") == "1" {
 		return
 	}
-	if val("select count(*) from dialog_filters") != "0" {
-		set("system_folder_seeded", "1")
-		return
+	for _, row := range rows(`select id, raw from dialog_filters order by position, id`) {
+		raw, ok := row["raw"].([]byte)
+		if !ok {
+			continue
+		}
+		f, err := tg.DecodeDialogFilter(&bin.Buffer{Buf: raw})
+		if err != nil {
+			continue
+		}
+		df, ok := f.(*tg.DialogFilter)
+		if !ok || (df.ID != 2 && df.Title.Text != "System") {
+			continue
+		}
+		has := func(id int64) bool {
+			for _, p := range df.IncludePeers {
+				if ch, ok := p.(*tg.InputPeerChannel); ok && ch.ChannelID == id {
+					return true
+				}
+			}
+			return false
+		}
+		changed := false
+		for _, chID := range []int64{importLogChannelID, whisperLogChannelID, debugShowcaseChannelID} {
+			if !has(chID) {
+				df.IncludePeers = append(df.IncludePeers, &tg.InputPeerChannel{ChannelID: chID, AccessHash: chID})
+				changed = true
+			}
+		}
+		if changed {
+			var buf bin.Buffer
+			if err := df.Encode(&buf); err == nil {
+				run(`update dialog_filters set raw=? where id=?`, buf.Buf, df.ID)
+			}
+		}
+		break
 	}
-	f := &tg.DialogFilter{
-		ID:       2,
-		Title:    tg.TextWithEntities{Text: "System"},
-		Emoticon: "🤖",
-		IncludePeers: []tg.InputPeerClass{
-			&tg.InputPeerUser{UserID: archiveBotID, AccessHash: archiveBotID},
-			&tg.InputPeerUser{UserID: storyBotID, AccessHash: storyBotID},
-			&tg.InputPeerUser{UserID: settingsBotID, AccessHash: settingsBotID},
-			&tg.InputPeerUser{UserID: aiBotID, AccessHash: aiBotID},
-			&tg.InputPeerChannel{ChannelID: importLogChannelID, AccessHash: importLogChannelID},
-			&tg.InputPeerChannel{ChannelID: whisperLogChannelID, AccessHash: whisperLogChannelID},
-		},
-	}
-	var buf bin.Buffer
-	if err := f.Encode(&buf); err == nil {
-		run(`insert into dialog_filters(id, position, raw) values(?, 0, ?)`, f.ID, buf.Buf)
-	}
-	set("system_folder_seeded", "1")
+	set("logs_added_to_system_folder", "1")
+	set("debug_added_to_system_folder", "1")
 }
 
 func (a *archiveRPC) ensureDialogFiltersTable(wdb *sql.DB) error {

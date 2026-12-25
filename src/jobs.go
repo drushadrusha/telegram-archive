@@ -242,6 +242,7 @@ func scan(ctx context.Context, c *telegram.Client, t *takeout.Client, id int64, 
 			}
 		}
 	}
+	stageReactions(ctx, c.API(), chats)
 	run(`insert or ignore into pending select refs.chat,refs.id,refs.key from refs join files using(key) where chat in(select value from json_each(?))`, js(chats))
 	for _, f := range rows("select distinct hash,size from files join pending using(key) where hash is not null") {
 		if !exists(f["hash"].(string), f["size"].(int64)) {

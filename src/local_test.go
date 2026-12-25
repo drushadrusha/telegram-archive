@@ -32,7 +32,7 @@ func TestLocalEditsAndSharedFiles(t *testing.T) {
 	}
 	run("update jobs set state='Completed'")
 	renamePerson(Input{Account: "u7", Value: "Local"})
-	if archivePeople("u7")[0]["name"] != "Local" || val("select title from chats") != "Original" || !strings.Contains(present(rows("select body from messages"), "body")[0]["body"].(string), "Local") {
+	if archivePeople("u7")[0]["name"] != "Local" || val("select title from chats where id='u7'") != "Original" || !strings.Contains(present(rows("select body from messages where chat='u7'"), "body")[0]["body"].(string), "Local") {
 		t.Fatal("alias did not stay local")
 	}
 	run("update messages set body=json_set(body,'$.Edited',1) where id=1")

@@ -57,8 +57,13 @@ func mediaCondition(f tg.MessagesFilterClass) string {
 }
 
 func (a *archiveRPC) lookup(q messageLookup) (*tg.MessagesMessagesSlice, error) {
+	if q.chat != "" {
+		if cid, ok := a.isLogChannelKey(q.chat); ok && isDebugChannel(cid) {
+			return a.debugSearch(cid, q)
+		}
+	}
 	res := &tg.MessagesMessagesSlice{}
-	where := " from messages m join chats c on c.id=m.chat where c.archived=1 and " + mediaCondition(q.filter)
+	where := " from messages m join chats c on c.id=m.chat where (c.archived=1 or c.kind='Bot') and " + mediaCondition(q.filter)
 	args := []any{}
 	add := func(sql string, value any) { where += " and " + sql; args = append(args, value) }
 	if q.chat != "" {
@@ -213,6 +218,14 @@ func (a *archiveRPC) findPeers(query string, limit int) (*tg.ContactsFound, erro
 		if strings.Contains(hay, term) {
 			out.MyResults = append(out.MyResults, &tg.PeerUser{UserID: botID})
 			e.users = append(e.users, bot)
+		}
+	}
+	for _, chID := range localLogChannelIDs {
+		ch := logChannelPeer(chID)
+		hay := strings.ToLower(ch.Title + " " + ch.Username + " debug showcase logs")
+		if strings.Contains(hay, term) {
+			out.MyResults = append(out.MyResults, &tg.PeerChannel{ChannelID: chID})
+			e.chats = append(e.chats, ch)
 		}
 	}
 	for _, h := range hits {

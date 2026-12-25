@@ -20,45 +20,110 @@ const (
 	whisperLogChannelID int64 = 777000202
 )
 
-var localLogChannelIDs = []int64{whisperLogChannelID, importLogChannelID}
+var localLogChannelIDs = []int64{debugShowcaseChannelID, whisperLogChannelID, importLogChannelID}
 
 func localLogChannel(id int64) bool {
-	return id == importLogChannelID || id == whisperLogChannelID
+	return id == importLogChannelID || id == whisperLogChannelID || isDebugChannel(id)
 }
 
 func logChannelMeta(id int64) (title, username, about string) {
-	if id == whisperLogChannelID {
+	switch id {
+	case debugShowcaseChannelID:
+		return "Debug Showcase", "debug_showcase", "Test messages with rich text, custom emojis, reactions, polls, quizzes, checklists, albums, videos, voice notes, stickers, maps, giveaways, and comments."
+	case debugDiscussChannelID:
+		return "Debug Comments", "debug_comments", "Linked discussion group for Debug Showcase."
+	case whisperLogChannelID:
 		return "Whisper Logs", "whisper_logs", "Real-time feed of every voice and video message processed by Whisper, with detected text and errors."
+	default:
+		return "Import Logs", "import_logs", "Real-time feed of archive import completions and failures."
 	}
-	return "Import Logs", "import_logs", "Real-time feed of archive import completions and failures."
 }
 
 func logChannelPeer(id int64) *tg.Channel {
 	title, username, _ := logChannelMeta(id)
-	return &tg.Channel{
+	ch := &tg.Channel{
 		ID:         id,
 		AccessHash: id,
 		Title:      title,
 		Username:   username,
-		Broadcast:  true,
-		Verified:   true,
+		Broadcast:  id != debugDiscussChannelID,
+		Megagroup:  id == debugDiscussChannelID,
+		Verified:   id != debugDiscussChannelID,
 		Photo:      &tg.ChatPhotoEmpty{},
 		Date:       1700000000,
 	}
+	if id == debugShowcaseChannelID {
+		ch.HasLink = true
+		ch.Photo = &tg.ChatPhoto{PhotoID: debugChannelPhotoID, DCID: archiveDC}
+		ch.SetParticipantsCount(4)
+	} else if id == debugDiscussChannelID {
+		ch.HasLink = true
+		ch.Photo = &tg.ChatPhoto{PhotoID: debugDiscussPhotoID, DCID: archiveDC}
+		ch.SetParticipantsCount(4)
+	}
+	ch.SetFlags()
+	return ch
+}
+
+func logChannelNotifySettings(id int64) tg.PeerNotifySettings {
+	var ns tg.PeerNotifySettings
+	key := fmt.Sprintf("mute:c%d", id)
+	if v := number(val(`select v from settings where k=?`, key)); v > 0 {
+		ns.SetMuteUntil(int(v))
+	}
+	return ns
+}
+
+func (a *archiveRPC) logChannelDialogState(id int64) (folder, pinned int) {
+	key := fmt.Sprintf("c%d", id)
+	_ = a.archive.QueryRow(`select folder, pinned from dialog_state where chat=?`, key).Scan(&folder, &pinned)
+	return folder, pinned
+}
+
+func (a *archiveRPC) logChannelNotifySettings(id int64) tg.PeerNotifySettings {
+	var ns tg.PeerNotifySettings
+	var raw string
+	if a.archive.QueryRow(`select v from settings where k=?`, fmt.Sprintf("mute:c%d", id)).Scan(&raw) == nil {
+		if v := number(raw); v > 0 {
+			ns.SetMuteUntil(int(v))
+		}
+	}
+	return ns
 }
 
 func logChannelFull(id int64) *tg.MessagesChatFull {
 	_, _, about := logChannelMeta(id)
+	top := max(1, logChannelTopID(id))
 	full := &tg.ChannelFull{
-		ID:             id,
-		About:          about,
-		NotifySettings: tg.PeerNotifySettings{},
-		Pts:            max(1, logChannelTopID(id)),
-		ChatPhoto:      &tg.PhotoEmpty{},
+		ID:              id,
+		About:           about,
+		ReadInboxMaxID:  top,
+		ReadOutboxMaxID: top,
+		NotifySettings:  logChannelNotifySettings(id),
+		Pts:             top,
+		ChatPhoto:       &tg.PhotoEmpty{},
 	}
+	chats := []tg.ChatClass{logChannelPeer(id)}
+	var users []tg.UserClass
+	if isDebugChannel(id) {
+		full.CanViewParticipants = true
+		full.SetParticipantsCount(4)
+		full.SetAvailableReactions(&tg.ChatReactionsAll{AllowCustom: true})
+		if id == debugShowcaseChannelID {
+			full.SetPinnedMsgID(debugPinnedMsgID)
+			full.SetLinkedChatID(debugDiscussChannelID)
+			chats = append(chats, logChannelPeer(debugDiscussChannelID))
+		} else {
+			full.SetLinkedChatID(debugShowcaseChannelID)
+			chats = append(chats, logChannelPeer(debugShowcaseChannelID))
+		}
+		users = debugUsers()
+	}
+	full.SetFlags()
 	return &tg.MessagesChatFull{
 		FullChat: full,
-		Chats:    []tg.ChatClass{logChannelPeer(id)},
+		Chats:    chats,
+		Users:    users,
 	}
 }
 
@@ -80,7 +145,7 @@ func ensureLogTables() {
 		read_max_id INTEGER NOT NULL DEFAULT 0
 	)`)
 	now := int(time.Now().Unix())
-	for _, chID := range localLogChannelIDs {
+	for _, chID := range []int64{importLogChannelID, whisperLogChannelID} {
 		if val(`select count(*) from log_messages where channel=?`, chID) == "0" {
 			text := "Import Logs initialized. Completed and failed imports will appear here in real time."
 			if chID == whisperLogChannelID {
@@ -90,9 +155,15 @@ func ensureLogTables() {
 			run(`insert or ignore into log_state(channel, read_max_id) values(?, 1)`, chID)
 		}
 	}
+	for _, chID := range []int64{debugShowcaseChannelID, debugDiscussChannelID} {
+		run(`insert or ignore into log_state(channel, read_max_id) values(?, ?)`, chID, debugChannelTopID(chID))
+	}
 }
 
 func logChannelTopID(channelID int64) int {
+	if isDebugChannel(channelID) {
+		return debugChannelTopID(channelID)
+	}
 	ensureLogTables()
 	return int(number(val(`select coalesce(max(id), 0) from log_messages where channel=?`, channelID)))
 }
@@ -118,6 +189,28 @@ func (a *archiveRPC) logChannelDialog(channelID int64) (*tg.Dialog, tg.MessageCl
 	ensureLogTables()
 	top := logChannelTopID(channelID)
 	readMax := logChannelReadMaxID(channelID)
+	if isDebugChannel(channelID) {
+		msgs := a.debugChannelMessages(channelID)
+		var topMsg tg.MessageClass
+		if len(msgs) > 0 {
+			topMsg = msgs[len(msgs)-1]
+		}
+		unread := max(0, top-readMax)
+		folder, pinned := a.logChannelDialogState(channelID)
+		dlg := &tg.Dialog{
+			Peer:           &tg.PeerChannel{ChannelID: channelID},
+			TopMessage:     top,
+			ReadInboxMaxID: max(readMax, 0),
+			UnreadCount:    unread,
+			Pinned:         pinned > 0,
+			NotifySettings: a.logChannelNotifySettings(channelID),
+		}
+		if folder != 0 {
+			dlg.SetFolderID(folder)
+		}
+		chats, users := a.debugChannelEntities(channelID)
+		return dlg, topMsg, chats, users
+	}
 	unread := 0
 	if top > readMax {
 		unread = int(number(val(`select count(*) from log_messages where channel=? and id>?`, channelID, readMax)))
@@ -133,12 +226,17 @@ func (a *archiveRPC) logChannelDialog(channelID int64) (*tg.Dialog, tg.MessageCl
 			msg = a.buildLogMessage(channelID, top, date, text, fwdChat, fwdMsgID, &entities)
 		}
 	}
+	folder, pinned := a.logChannelDialogState(channelID)
 	dlg := &tg.Dialog{
 		Peer:           &tg.PeerChannel{ChannelID: channelID},
 		TopMessage:     top,
 		ReadInboxMaxID: readMax,
 		UnreadCount:    unread,
-		NotifySettings: tg.PeerNotifySettings{},
+		Pinned:         pinned > 0,
+		NotifySettings: a.logChannelNotifySettings(channelID),
+	}
+	if folder != 0 {
+		dlg.SetFolderID(folder)
 	}
 	return dlg, msg, entities.chats, entities.users
 }
@@ -190,6 +288,9 @@ func (a *archiveRPC) buildLogMessage(channelID int64, id, date int, text, fwdCha
 }
 
 func (a *archiveRPC) logChannelHistory(channelID int64, q tg.MessagesGetHistoryRequest) (bin.Encoder, error) {
+	if isDebugChannel(channelID) {
+		return a.debugChannelHistory(channelID, q)
+	}
 	ensureLogTables()
 	var res tg.MessagesChannelMessages
 	var entities wireEntities

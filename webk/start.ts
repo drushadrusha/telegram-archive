@@ -1,4 +1,5 @@
 import { parseRSAPublicKeyPEM, decodeBase64 } from "./archiveRSA";
+import type { ArchiveTileConfig } from "./archiveMap";
 
 export type ArchiveTicket = {
   publicKey?: string;
@@ -8,6 +9,7 @@ export type ArchiveTicket = {
   wsUrl: string;
   userId?: number;
   bootId?: string;
+  tiles?: ArchiveTileConfig;
 };
 
 declare global {
@@ -16,6 +18,7 @@ declare global {
   var __ARCHIVE_TOKEN__: Uint8Array | undefined;
   var __ARCHIVE_SESSION__: Record<string, any> | undefined;
   var __ARCHIVE_AUTH_DONE__: boolean | undefined;
+  var __ARCHIVE_TILES__: ArchiveTileConfig | undefined;
 }
 
 const RECONNECT_KEY = "archive_mtproto_reconnect";
@@ -43,6 +46,7 @@ async function fetchAccounts(): Promise<ArchiveAccount[]> {
 async function requestTicket(account = "main"): Promise<ArchiveTicket | null> {
   const res = await fetch("/api/mtproto/ticket", {
     method: "POST",
+    credentials: "same-origin",
     headers: { "Content-Type": "application/json", "X-Archive": "1" },
     body: JSON.stringify({ account }),
   });
@@ -93,6 +97,7 @@ function promptUnlock(): Promise<ArchiveTicket> {
       try {
         const login = await fetch("/api/auth/login", {
           method: "POST",
+          credentials: "same-origin",
           headers: { "Content-Type": "application/json", "X-Archive": "1" },
           body: JSON.stringify({ password: input.value, value: "" }),
         });
@@ -158,9 +163,15 @@ async function start() {
     if (savedMeta && savedSession) {
       const parsed = JSON.parse(savedMeta) as ArchiveTicket;
       try {
-        const res = await fetch("/api/mtproto/epoch");
+        const res = await fetch("/api/mtproto/epoch", {
+          credentials: "same-origin",
+        });
         if (res.ok) {
-          const { bootId } = (await res.json()) as { bootId?: string };
+          const { bootId, tiles } = (await res.json()) as {
+            bootId?: string;
+            tiles?: ArchiveTileConfig;
+          };
+          if (tiles) globalThis.__ARCHIVE_TILES__ = tiles;
           canReuse = Boolean(bootId && parsed.bootId === bootId);
         }
       } catch {
@@ -240,6 +251,32 @@ async function start() {
       .catch(() => {});
     await Promise.all([clearDBs, clearCaches]);
   }
+
+  if (ticket?.tiles) {
+    globalThis.__ARCHIVE_TILES__ = ticket.tiles;
+  } else if (!globalThis.__ARCHIVE_TILES__) {
+    try {
+      const res = await fetch("/api/settings/tiles", {
+        credentials: "same-origin",
+      });
+      if (res.ok) {
+        globalThis.__ARCHIVE_TILES__ = (await res.json()) as ArchiveTileConfig;
+      }
+    } catch {}
+  }
+
+  window.addEventListener("message", (event) => {
+    if (event.data?.type !== "archive-tiles-updated") return;
+    void fetch("/api/settings/tiles", { credentials: "same-origin" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((tiles: ArchiveTileConfig | null) => {
+        if (tiles && typeof tiles.template === "string") {
+          globalThis.__ARCHIVE_TILES__ = tiles;
+          window.dispatchEvent(new CustomEvent("archive-tiles-changed"));
+        }
+      })
+      .catch(() => {});
+  });
 
   globalThis.__ARCHIVE_MTPROTO__ = ticket;
 

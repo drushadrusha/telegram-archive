@@ -270,10 +270,17 @@ func issueMiniAppSession() string {
 			delete(miniAppSessions, k)
 		}
 	}
-	if len(miniAppSessions) >= 128 {
-		for k := range miniAppSessions {
-			delete(miniAppSessions, k)
-			break
+	if len(miniAppSessions) >= 512 {
+		var oldestKey string
+		var oldestExp time.Time
+		for k, s := range miniAppSessions {
+			if oldestKey == "" || s.expires.Before(oldestExp) {
+				oldestKey = k
+				oldestExp = s.expires
+			}
+		}
+		if oldestKey != "" {
+			delete(miniAppSessions, oldestKey)
 		}
 	}
 	miniAppSessions[id] = miniAppSession{
@@ -360,12 +367,59 @@ func signedBotAppURL(id int64) string {
 	return u.String()
 }
 
+// isPublicBasicAuthAsset reports whether r targets a static app metadata, icon,
+// or Service Worker asset that contains no user data. Browsers—especially Safari
+// on macOS and iOS—fetch these from separate background/icon/SW contexts without
+// sending HTTP Basic Auth headers or page cookies, which otherwise triggers
+// repeated 401 Basic Auth prompts.
+func isPublicBasicAuthAsset(r *http.Request) bool {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		return false
+	}
+	p := r.URL.Path
+	if p == "" || strings.Contains(p, "..") || strings.Contains(p, "\\") {
+		return false
+	}
+	if !strings.Contains(p[1:], "/") {
+		switch p {
+		case "/site.webmanifest", "/site_apple.webmanifest", "/browserconfig.xml",
+			"/favicon.ico", "/apple-touch-icon.png", "/apple-touch-icon-precomposed.png":
+			return true
+		}
+		if strings.HasPrefix(p, "/sw-") && strings.HasSuffix(p, ".js") {
+			return true
+		}
+		if strings.HasPrefix(p, "/apple-touch-icon-") && strings.HasSuffix(p, ".png") {
+			return true
+		}
+		return false
+	}
+	if strings.HasPrefix(p, "/assets/img/") {
+		name := strings.TrimPrefix(p, "/assets/img/")
+		if name == "" || strings.Contains(name, "/") {
+			return false
+		}
+		switch name {
+		case "favicon.ico", "favicon_unread.ico", "apple-touch-icon.png",
+			"apple-touch-icon-precomposed.png", "safari-pinned-tab.svg":
+			return true
+		}
+		if (strings.HasPrefix(name, "favicon-") ||
+			strings.HasPrefix(name, "android-chrome-") ||
+			strings.HasPrefix(name, "mstile-")) && strings.HasSuffix(name, ".png") {
+			return true
+		}
+	}
+	return false
+}
+
 // requireBasicAuth protects the server with HTTP Basic Auth when enabled.
-// It is a no-op when disabled (the default). Mini App iframes receive a short-lived
-// signed mauth token via messages.request*WebView; static assets under /miniapp/
-// are served without Basic Auth challenges (no user data), while /api/* accepts
-// Basic Auth, the archive_mauth cookie, or the X-Archive-MAuth header (for
-// cross-origin HTTP loopback iframes where browsers restrict SameSite cookies).
+// It is a no-op when disabled (the default). On successful HTTP Basic Auth it
+// mints a revocable HttpOnly session cookie (archive_mauth) so Safari/iOS sends
+// credentials on CORS ES modules, fonts, fetches, and WebSocket upgrades (/apiws)
+// without re-prompting. Mini App iframes receive a short-lived signed mauth token
+// via messages.request*WebView; static assets under /miniapp/ and public browser
+// icon/manifest/SW files are served without Basic Auth challenges (no user data).
 func requireBasicAuth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !basicAuthEnabled() {
@@ -378,6 +432,10 @@ func requireBasicAuth(next http.Handler) http.Handler {
 				w.Header().Set("Cache-Control", "no-store")
 				setMiniAppCookie(w, r, issueMiniAppSession())
 			}
+			next.ServeHTTP(w, r)
+			return
+		}
+		if isPublicBasicAuthAsset(r) {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -401,12 +459,18 @@ func requireBasicAuth(next http.Handler) http.Handler {
 			}
 			if basicAuthCheck(u, p) {
 				clearBasicAuthFailures(ip)
+				setMiniAppCookie(w, r, issueMiniAppSession())
 				next.ServeHTTP(w, r)
 				return
 			}
 			recordBasicAuthFailure(ip, now)
 		}
-		w.Header().Set("WWW-Authenticate", `Basic realm="Telegram Archive", charset="UTF-8"`)
+		// WebSocket handshakes in Safari/WebKit cannot complete interactive Basic
+		// Auth prompts and sending WWW-Authenticate causes an infinite prompt loop
+		// on iOS as Web K auto-reconnects.
+		if !strings.EqualFold(strings.TrimSpace(r.Header.Get("Upgrade")), "websocket") {
+			w.Header().Set("WWW-Authenticate", `Basic realm="Telegram Archive", charset="UTF-8"`)
+		}
 		http.Error(w, "Unauthorized", http.StatusUnauthorized)
 	})
 }

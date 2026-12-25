@@ -1,3 +1,4 @@
+import { Icon, Sticker } from "./telegramUI";
 import { Loading } from "./loading";
 import {
   CategoryChoice,
@@ -9,14 +10,7 @@ import {
 } from "./selection";
 import React, { useEffect, useState } from "react";
 import { QRCodeSVG } from "qrcode.react";
-import {
-  QrCode,
-  ArrowRight,
-  HardDrive,
-  Clock,
-  CloudDownload,
-  LockKeyhole,
-} from "lucide-react";
+import { ArrowRight, HardDrive, Clock, LockKeyhole } from "lucide-react";
 
 import {
   api,
@@ -59,7 +53,7 @@ function ApiKeys({ saved }: { saved: () => void }) {
         and enter your application credentials.
       </p>
       <label>
-        API ID
+        <span>API ID</span>
         <input
           required
           name="apiID"
@@ -69,7 +63,7 @@ function ApiKeys({ saved }: { saved: () => void }) {
         />
       </label>
       <label>
-        API Hash
+        <span>API Hash</span>
         <input
           required
           type="password"
@@ -103,9 +97,7 @@ export function Telegram({ s, back }: { s: Status; back?: () => void }) {
   const step = s.state === "login" ? "phone" : s.state;
   return (
     <article className="card">
-      <div className="emblem">
-        <CloudDownload />
-      </div>
+      {!s.qr && <Sticker name="TwoFactorSetupMonkeyIdle" />}
       <h2>Connect Telegram</h2>
       <p>
         This unofficial app uses the Telegram API to back up chats to your own
@@ -149,7 +141,7 @@ export function Telegram({ s, back }: { s: Status; back?: () => void }) {
                 type="button"
                 onClick={() => action("qr")}
               >
-                <QrCode />
+                <Icon name="qr" />
                 Log in with QR code
               </button>
               <p>or use your phone number</p>

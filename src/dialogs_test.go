@@ -38,7 +38,7 @@ func TestTelegramDialogPreview(t *testing.T) {
 		return o.Decode(&bin.Buffer{Buf: encode(&tg.MessagesMessages{Users: []tg.UserClass{user}, Messages: []tg.MessageClass{last, &tg.MessageService{ID: 3, FromID: sender, PeerID: group, Date: 13, Action: &tg.MessageActionChatJoinedByLink{InviterID: 8}}, first}})})
 	})
 	got := previewHistory(context.Background(), tg.NewClient(rpc), "g7", peer("g7"))
-	if len(got) != 2 || got[0].Author != "Jo" || got[0].Text != "Hi" || !strings.Contains(got[1].Service, "joined") || val("select count(*) from messages") != "0" {
+	if len(got) != 2 || got[0].Author != "Jo" || got[0].Text != "Hi" || !strings.Contains(got[1].Service, "joined") || val("select count(*) from messages where chat='g7'") != "0" {
 		t.Fatalf("bad preview %v", got)
 	}
 }

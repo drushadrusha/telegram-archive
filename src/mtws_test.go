@@ -136,8 +136,8 @@ func TestArchiveWebSocketMTProto(t *testing.T) {
 			t.Fatalf("messages.getDialogs: %v", err)
 		}
 		d, ok := dialogs.AsModified()
-		if !ok || len(d.GetDialogs()) != 6 {
-			t.Fatalf("expected 6 dialogs (including all 4 archive bots), got %#v", dialogs)
+		if !ok || len(d.GetDialogs()) != 9 {
+			t.Fatalf("expected 9 dialogs (including four bots and three system channels), got %#v", dialogs)
 		}
 		wv, err := api.MessagesRequestMainWebView(ctx, &tg.MessagesRequestMainWebViewRequest{
 			Peer:     &tg.InputPeerUser{UserID: archiveBotID},
@@ -276,6 +276,21 @@ func TestArchiveWebSocketMTProto(t *testing.T) {
 		ahm, ok := aiHist.AsModified()
 		if !ok || len(ahm.GetMessages()) == 0 {
 			t.Fatalf("expected welcome message from ai bot, got %#v", aiHist)
+		}
+		aiSend, err := api.MessagesSendMessage(ctx, &tg.MessagesSendMessageRequest{
+			Peer:     &tg.InputPeerUser{UserID: aiBotID},
+			Message:  "test ai query",
+			RandomID: 999888777,
+		})
+		if err != nil {
+			t.Fatalf("ai bot sendMessage: %v", err)
+		}
+		aiUpd, ok := aiSend.(*tg.Updates)
+		if !ok || aiUpd.Seq != 0 || len(aiUpd.Updates) != 2 {
+			t.Fatalf("expected Updates{Seq: 0} with UpdateMessageID + UpdateNewMessage, got %#v", aiSend)
+		}
+		if nm, ok := aiUpd.Updates[1].(*tg.UpdateNewMessage); !ok || nm.Pts != 1 || nm.PtsCount != 0 {
+			t.Fatalf("expected UpdateNewMessage{Pts: 1, PtsCount: 0}, got %#v", aiUpd.Updates[1])
 		}
 		if stats := speechStats(); stats["done"] == nil {
 			t.Fatalf("unexpected speechStats: %#v", stats)

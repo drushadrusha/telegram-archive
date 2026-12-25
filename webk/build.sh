@@ -11,7 +11,9 @@ cd upstream
 test "$(git rev-parse HEAD)" = "$rev"
 git checkout -- .
 rm -f src/archive.ts src/archiveMap.ts src/archiveRSA.ts src/localStart.ts
-pnpm install --frozen-lockfile --ignore-scripts
+if [ ! -x node_modules/.bin/vite ]; then
+  pnpm install --frozen-lockfile --ignore-scripts
+fi
 cp ../map.ts src/archiveMap.ts
 cp ../rsa.ts src/archiveRSA.ts
 cp ../start.ts src/localStart.ts
@@ -69,6 +71,21 @@ change(
     "noWorker: isFlagOn('noWorker') || !!import.meta.env.VITE_NO_WORKER,",
     "noWorker: true,",
 )
+# In Modes.noWorker, index.worker.ts overwrites MTProtoMessagePort.INSTANCE with the
+# non-master (worker-side) port. Both the UI singleton `rootScope` (index.ts) and each
+# worker account's `new RootScope()` (createManagers.ts) set `.managers`, so distinguish
+# them by `this === rootScope`: UI events go through the master port (tab -> worker ->
+# invokeExceptSource), while worker per-account RootScopes go through the non-master port.
+change(
+    "src/lib/rootScope.ts",
+    "        MTProtoMessagePort.getInstance().invokeVoid('event', {",
+    "        ((this !== rootScope ? (MTProtoMessagePort.getNonMasterInstance() || MTProtoMessagePort.getInstance()) : (MTProtoMessagePort.getMasterInstance() || MTProtoMessagePort.getInstance())) as MTProtoMessagePort).invokeVoid('event', {",
+)
+change(
+    "src/lib/rootScope.ts",
+    "    MTProtoMessagePort.getInstance().invokeVoid('event', {name, args, accountNumber});",
+    "    ((this !== rootScope ? (MTProtoMessagePort.getNonMasterInstance() || MTProtoMessagePort.getInstance()) : (MTProtoMessagePort.getMasterInstance() || MTProtoMessagePort.getInstance())) as MTProtoMessagePort).invokeVoid('event', {name, args, accountNumber});",
+)
 change(
     "src/config/modes.ts",
     "pfs: !isFlagOn('noPfs'),",
@@ -78,6 +95,14 @@ change(
     "src/config/modes.ts",
     "multipleTransports: !!(import.meta.env.VITE_MTPROTO_AUTO && import.meta.env.VITE_MTPROTO_HAS_HTTP && import.meta.env.VITE_MTPROTO_HAS_WS) && !isFlagOn('noMultipleTransports'),",
     "multipleTransports: false,",
+)
+
+# Allow same-origin for our own local /miniapp/ iframe even when Web K is opened on
+# the same origin (e.g. http://localhost:8080/ or a custom domain).
+change(
+    "src/lib/richTextProcessor/matchUrlProtocol.ts",
+    "    if(isWebPageUrl(url) && url.origin !== location.origin) {",
+    "    if(isWebPageUrl(url) && (url.origin !== location.origin || url.pathname.startsWith('/miniapp/'))) {",
 )
 
 # Skip probing official Telegram HTTP/WS endpoints.
@@ -97,13 +122,20 @@ change(
     "const NO_STATUS = true;",
 )
 
-# Update CSP for local OpenStreetMap tiles and switch entrypoint to localStart.ts.
+# Update CSP for map tiles (restricted dynamically by HTTP Content-Security-Policy header) and switch entrypoint to localStart.ts.
 change(
     "index.html",
     "img-src 'self' data: blob:;",
-    "img-src 'self' data: blob: https://tile.openstreetmap.org;",
+    "img-src 'self' data: blob: https: http:;",
 )
 change("index.html", "src/index.ts", "src/localStart.ts")
+
+# Web manifests default to anonymous requests, even on a Basic Auth site.
+change(
+    "index.html",
+    '<link rel="manifest" id="manifest">',
+    '<link rel="manifest" id="manifest" crossorigin="use-credentials">',
+)
 
 # Authenticate the real MTProto WebSocket connection via auth.importLoginToken
 # as soon as the primary DC networker finishes RSA/DH key exchange.
@@ -167,6 +199,143 @@ if "archiveMap" not in source:
     middleware.onClean(drawMap(imageContainer,geo.lat,geo.long,zoom));
 """ + source[end:]
     geo.write_text(source.replace("makeGoogleMapsUrl(geo)", "`https://www.openstreetmap.org/?mlat=${geo.lat}&mlon=${geo.long}`"))
+
+# Fix round video message transcription morphing even before playback or when .audio-thumb is absent,
+# and keep the [->A] transcribe button visible without requiring mouse hover.
+change(
+    "src/components/chat/bubbleParts/roundVideoBubble.ts",
+    "  transcribe.classList.add('bubble-beside-button', 'bubble-beside-button--transcribe', 'with-hover');",
+    "  transcribe.classList.add('bubble-beside-button', 'bubble-beside-button--transcribe');",
+)
+change(
+    "src/components/chat/bubbleParts/roundVideoBubble.ts",
+    "  transcribe.addEventListener('click', (event) => {",
+    "  transcribe.addEventListener('click', (event) => {\n    event.stopPropagation();",
+)
+
+# The archive stores dice results. Render the result with bundled emoji when
+# Telegram's animated dice sticker sets aren't on the local server.
+change(
+    "src/components/chat/bubbleParts/dice.ts",
+    "  const isSlot = emoticon === '🎰';",
+    """  if((globalThis as any).__ARCHIVE_MTPROTO__) {
+    const result = document.createElement('span');
+    result.textContent = value ? emoticon + ' ' + value : emoticon;
+    result.style.fontSize = '2rem';
+    context.attachmentDiv.append(result);
+    return;
+  }
+
+  const isSlot = emoticon === '🎰';""",
+)
+change(
+    "src/components/chat/bubbleParts/roundVideoBubble.ts",
+    """  let animatedCanvas: HTMLCanvasElement;
+
+  async function drawCurrentFrame() {
+    if(!animatedCanvas) return;
+
+    const currentFrameVideo = mediaContainer.querySelector('.media-video') as HTMLVideoElement;
+    const currentFrameCanvas = mediaContainer.querySelector('.video-round-canvas') as HTMLCanvasElement;
+    const ctx = animatedCanvas.getContext('2d');
+
+    const globalMedia = await globalMediaDeferred;
+    if(!animatedCanvas) return;
+
+    if(appMediaPlaybackController.getPlayingMedia() === globalMedia) {
+      ctx.drawImage(currentFrameCanvas, 0, 0, animatedCanvas.width, animatedCanvas.height); // In case the video is playing
+    } else {
+      ctx.drawImage(currentFrameVideo, 0, 0, animatedCanvas.width, animatedCanvas.height);
+    }
+  }""",
+    """  let animatedCanvas: HTMLCanvasElement;
+  let resolvedGlobalMedia: HTMLMediaElement | undefined;
+  globalMediaDeferred.then((m) => { resolvedGlobalMedia = m; }, () => {});
+  let audioReadyPromise: Promise<void> | undefined;
+
+  function drawCurrentFrame() {
+    if(!animatedCanvas) return;
+    const currentFrameVideo = mediaContainer.querySelector('.media-video') as HTMLVideoElement;
+    const currentFrameCanvas = mediaContainer.querySelector('.video-round-canvas') as HTMLVideoElement | HTMLCanvasElement;
+    const ctx = animatedCanvas.getContext('2d');
+    if(!ctx) return;
+    try {
+      if(resolvedGlobalMedia && appMediaPlaybackController.getPlayingMedia() === resolvedGlobalMedia && currentFrameCanvas) {
+        ctx.drawImage(currentFrameCanvas, 0, 0, animatedCanvas.width, animatedCanvas.height);
+      } else if(currentFrameVideo) {
+        ctx.drawImage(currentFrameVideo, 0, 0, animatedCanvas.width, animatedCanvas.height);
+      }
+    } catch {}
+  }""",
+)
+change(
+    "src/components/chat/bubbleParts/roundVideoBubble.ts",
+    "    const initialThumbBcr = audioMessageContainer.querySelector('.audio-thumb')?.getBoundingClientRect();",
+    "    const initialThumbBcr = (audioMessageContainer.querySelector('.audio-thumb, .audio-toggle') || audioMessageContainer).getBoundingClientRect();",
+)
+change(
+    "src/components/chat/bubbleParts/roundVideoBubble.ts",
+    "    if(isTranscribeDisabled) return;\n    isTranscribeDisabled = true;",
+    "    if(isTranscribeDisabled) return;\n    isTranscribeDisabled = true;\n    if(audioReadyPromise) await audioReadyPromise;",
+)
+change(
+    "src/components/chat/bubbleParts/roundVideoBubble.ts",
+    "          const targetBcr = audioMessageContainer.querySelector('.audio-thumb')?.getBoundingClientRect();",
+    "          const targetBcr = (audioMessageContainer.querySelector('.audio-thumb, .audio-toggle') || audioMessageContainer).getBoundingClientRect();",
+)
+change(
+    "src/components/chat/bubbleParts/roundVideoBubble.ts",
+    """  (async() => {
+    const closeButton = document.createElement('div');
+    closeButton.classList.add('audio-to-text-button');
+    closeButton.append(Icon('up'));
+    closeButton.addEventListener('click', () => {
+      hideAudio();
+    });
+
+    const globalMedia = await globalMediaDeferred;
+
+    const audioElement = await wrapDocument({
+      message: message as any,
+      middleware: bubble.middlewareHelper.get(),
+      customAudioToTextButton: closeButton,
+      shouldWrapAsVoice: true,
+      globalMedia,
+      searchContext
+    });
+    audioMessageContainer.append(audioElement);
+    // audioContainer.append(transcribedText);
+  })();""",
+    """  audioReadyPromise = (async() => {
+    const closeButton = document.createElement('div');
+    closeButton.classList.add('audio-to-text-button');
+    closeButton.append(Icon('up'));
+    closeButton.addEventListener('click', () => {
+      hideAudio();
+    });
+
+    const audioElement = await wrapDocument({
+      message: message as any,
+      middleware: bubble.middlewareHelper.get(),
+      customAudioToTextButton: closeButton,
+      shouldWrapAsVoice: true,
+      globalMedia: resolvedGlobalMedia,
+      searchContext
+    });
+    audioMessageContainer.prepend(audioElement);
+  })();""",
+)
 PY
-pnpm exec vite build
+./node_modules/.bin/vite build
+python3 - <<'PY'
+from pathlib import Path
+import re
+
+p = Path("dist/index.html")
+s = p.read_text()
+# Safari/WebKit drops HTTP Basic Auth on bare `crossorigin` (anonymous) module
+# scripts and preload links; use-credentials keeps credentials attached on load.
+s = re.sub(r'(<(?:script|link)\b[^>]*?\s)crossorigin(?=(?:\s|>|/))', r'\1crossorigin="use-credentials"', s)
+p.write_text(s)
+PY
 cp -R public/assets dist/

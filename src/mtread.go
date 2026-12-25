@@ -72,12 +72,18 @@ func (a *archiveRPC) readMethod(s *tgtest.Server, r *tgtest.Request, id uint32) 
 		}
 		return nil, s.SendVector(r, counters...)
 	case *tg.MessagesGetRepliesRequest:
+		if cid, ok := a.isLogChannelKey(a.peerKey(q.Peer)); ok && isDebugChannel(cid) {
+			return a.debugReplies(q)
+		}
 		return a.lookup(messageLookup{chat: a.peerKey(q.Peer), topic: q.MsgID, limit: q.Limit, before: q.OffsetID, offset: q.AddOffset})
 	case *tg.MessagesGetDiscussionMessageRequest:
 		return a.discussionMessage(q)
 	case *tg.MessagesGetMessagesRequest:
 		return a.lookup(messageLookup{byID: true, ids: q.ID, limit: 100})
 	case *tg.ChannelsGetMessagesRequest:
+		if cid, ok := a.isLogChannelKey(channelKey(q.Channel)); ok && isDebugChannel(cid) {
+			return a.debugGetChannelMessages(cid, q.ID)
+		}
 		return a.lookup(messageLookup{chat: channelKey(q.Channel), byID: true, ids: q.ID, limit: 100})
 	case *tg.ContactsSearchRequest:
 		return a.findPeers(q.Q, q.Limit)

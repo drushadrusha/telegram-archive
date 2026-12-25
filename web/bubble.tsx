@@ -1,5 +1,5 @@
 import React from "react";
-import { Bookmark } from "lucide-react";
+import { Icon } from "./telegramUI";
 import { emojiText } from "./emoji";
 import { base, color, time, type Chat, type Msg } from "./api";
 import { LocationInfo } from "./location";
@@ -11,7 +11,7 @@ export function Avatar({ c }: { c: Chat }) {
       {c.avatar ? (
         <img src={base + "media/" + c.avatar} alt="" />
       ) : c.title === "Saved Messages" ? (
-        <Bookmark />
+        <Icon name="savedmessages" />
       ) : (
         c.title
           .split(" ")

@@ -23,7 +23,7 @@ test("Live position, matching timestamps and automatic map previews", async ({
     },
   };
   let tiles = 0;
-  await page.route("https://tile.openstreetmap.org/**", (r) => {
+  await page.route("https://tileservers.com/**", (r) => {
     tiles++;
     return r.fulfill({ path: "../examples/lake.jpg" });
   });
@@ -57,11 +57,11 @@ test("Live position, matching timestamps and automatic map previews", async ({
   );
   await expect(page.getByText("Load OpenStreetMap")).toHaveCount(0);
   await expect.poll(() => tiles).toBeGreaterThan(0);
-  await expect(map.getByText("© OpenStreetMap contributors")).toBeVisible();
+  await expect(map.getByText(/© OpenStreetMap contributors/)).toBeVisible();
   await page.getByLabel("Zoom in").click();
   await expect(map.locator("img").first()).toHaveAttribute(
     "src",
-    /\.org\/16\//,
+    /tileservers\.com\/hot\/16\//,
   );
   const scroll = page.locator(".liveHistory");
   await scroll.evaluate((el) => (el.scrollTop = 423));

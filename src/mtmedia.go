@@ -6,6 +6,7 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -18,7 +19,47 @@ import (
 var (
 	emojiThumbMu    sync.RWMutex
 	emojiThumbCache = map[string][]byte{}
+	videoThumbMu    sync.Mutex
 )
+
+// videoDocThumb extracts and caches a static JPEG thumbnail for an archived video
+// or round video message in <mediaDir>/thumbnails/<hash>.jpg so Telegram Web K
+// can render .audio-thumb during round-video transcription morphing and previews.
+func videoDocThumb(mediaDir, hash string) []byte {
+	if len(hash) != 64 {
+		return nil
+	}
+	thumbDir := filepath.Join(mediaDir, "thumbnails")
+	target := filepath.Join(thumbDir, hash+".jpg")
+	if data, err := os.ReadFile(target); err == nil && len(data) > 0 {
+		return data
+	}
+	videoThumbMu.Lock()
+	defer videoThumbMu.Unlock()
+	if data, err := os.ReadFile(target); err == nil && len(data) > 0 {
+		return data
+	}
+	src := filepath.Join(mediaDir, "objects", hash[:2], hash)
+	if _, err := os.Stat(src); err != nil {
+		return nil
+	}
+	_ = os.MkdirAll(thumbDir, 0700)
+	tmp := fmt.Sprintf("%s.tmp.%d.jpg", target, time.Now().UnixNano())
+	cmd := exec.Command("ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-protocol_whitelist", "file", "-i", src, "-frames:v", "1", "-vf", "scale=min(320\\,iw):-2", "-q:v", "4", "-y", tmp)
+	if err := cmd.Run(); err != nil {
+		_ = os.Remove(tmp)
+		return nil
+	}
+	data, err := os.ReadFile(tmp)
+	if err != nil || len(data) == 0 {
+		_ = os.Remove(tmp)
+		return nil
+	}
+	if os.Rename(tmp, target) != nil {
+		_ = os.Remove(tmp)
+	}
+	return data
+}
 
 // videoEmojiThumb extracts a static WebP thumbnail (type "m") from an archived
 // video/webm custom emoji using ffmpeg so Web K has a valid static thumbnail
@@ -147,6 +188,11 @@ func (a *archiveRPC) chatPhoto(peer string) tg.ChatPhotoClass {
 func localDoc(asset Asset, date int, original *tg.Document) *tg.Document {
 	id := number(strings.TrimPrefix(asset.Key, "d"))
 	d := &tg.Document{ID: id, AccessHash: id, DCID: archiveDC, Date: date, MimeType: asset.Mime, Size: asset.Size}
+	if asset.Kind == "Video messages" || asset.Kind == "Videos" {
+		tw, th := max(asset.width, 240), max(asset.height, 240)
+		d.Thumbs = []tg.PhotoSizeClass{&tg.PhotoSize{Type: "m", W: tw, H: th, Size: 0}}
+		d.SetFlags()
+	}
 	// Web K recognises animated stickers by this conventional filename.
 	if asset.Mime == "application/x-tgsticker" {
 		asset.Name = "AnimatedSticker.tgs"
@@ -178,7 +224,14 @@ func localDoc(asset Asset, date int, original *tg.Document) *tg.Document {
 	case "Voice", "Music":
 		d.Attributes = append(d.Attributes, &tg.DocumentAttributeAudio{Voice: asset.Kind == "Voice", Waveform: asset.Wave})
 	case "Video messages", "Videos":
-		d.Attributes = append(d.Attributes, &tg.DocumentAttributeVideo{RoundMessage: asset.Kind == "Video messages", W: max(asset.width, 1), H: max(asset.height, 1), SupportsStreaming: true})
+		width, height := asset.width, asset.height
+		if width <= 0 || height <= 0 {
+			width, height = 320, 240
+			if asset.Kind == "Video messages" {
+				height = width
+			}
+		}
+		d.Attributes = append(d.Attributes, &tg.DocumentAttributeVideo{RoundMessage: asset.Kind == "Video messages", W: width, H: height, SupportsStreaming: true})
 	case "Stickers", "Emoji":
 		d.Attributes = append(d.Attributes, &tg.DocumentAttributeImageSize{W: 512, H: 512})
 		if asset.Kind == "Emoji" {
@@ -191,7 +244,30 @@ func localDoc(asset Asset, date int, original *tg.Document) *tg.Document {
 	}
 	return d
 }
+func sniffStickerMime(path string) string {
+	f, err := os.Open(path)
+	if err != nil {
+		return "image/webp"
+	}
+	defer f.Close()
+	var buf [12]byte
+	n, _ := f.Read(buf[:])
+	switch {
+	case n >= 2 && buf[0] == 0x1f && buf[1] == 0x8b:
+		return "application/x-tgsticker"
+	case n >= 4 && buf[0] == 0x1a && buf[1] == 0x45 && buf[2] == 0xdf && buf[3] == 0xa3:
+		return "video/webm"
+	case n >= 12 && string(buf[:4]) == "RIFF" && string(buf[8:12]) == "WEBP":
+		return "image/webp"
+	default:
+		return "image/webp"
+	}
+}
+
 func (a *archiveRPC) emoji(id int64) *tg.Document {
+	if id == debugEmojiWebpID || id == debugEmojiTgsID || id == debugEmojiWebmID {
+		return debugDocumentObject(id)
+	}
 	if id == generalTopicEmojiID {
 		data, mime := generalTopicIconBytes()
 		fileName := "general.webp"
@@ -219,7 +295,10 @@ func (a *archiveRPC) emoji(id int64) *tg.Document {
 	asset.Name = key
 	err := a.archive.QueryRow(`select f.size,f.hash,json_extract(j.value,'$.mime') from files f join refs r using(key) join chats c on c.id=r.chat join messages m on m.chat=r.chat and m.id=r.id,json_each(m.body,'$.Entities') j where f.key=? and f.hash is not null and c.archived=1 and json_extract(j.value,'$.emoji')=f.key limit 1`, key).Scan(&asset.Size, &hash, &asset.Mime)
 	if err != nil {
-		return nil
+		if a.archive.QueryRow(`select f.size,f.hash from files f where f.key=? and f.kind='Reactions' and f.hash is not null limit 1`, key).Scan(&asset.Size, &hash) != nil || len(hash) != 64 {
+			return nil
+		}
+		asset.Mime = sniffStickerMime(filepath.Join(a.media, "objects", hash[:2], hash))
 	}
 	switch asset.Mime {
 	case "video/webm":

@@ -130,6 +130,7 @@ type Input struct {
 	MediaSelection
 	Value, Password, APIID, APIHash, Account, Chat, Key, WhisperURL, Translator, LLMURL, LLMModel, LLMAPIKey string
 	BasicAuthUser, BasicAuthPass                                                                            string
+	TileProvider, TileURL, TileAttribution                                                                  string
 	Chats                                                                                                   []string
 	Full, AutoTranscribe, BasicAuthEnabled                                                                  bool
 	ID                                                                                                      int64
@@ -207,7 +208,7 @@ func handler(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if strings.HasPrefix(p, "/miniapp/") {
-			w.Header().Set("Content-Security-Policy", "default-src 'self'; media-src 'self' blob:; img-src 'self' data: blob: https://tile.openstreetmap.org; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors "+allowedMiniAppOrigins(r))
+			w.Header().Set("Content-Security-Policy", "default-src 'self'; media-src 'self' blob:; img-src 'self' data: blob: "+allowedTileOrigins()+"; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors "+allowedMiniAppOrigins(r))
 			http.StripPrefix("/miniapp", http.FileServer(http.Dir("web/dist"))).ServeHTTP(w, r)
 			return
 		}
@@ -215,7 +216,7 @@ func handler(w http.ResponseWriter, r *http.Request) {
 			webKStaticHandler.ServeHTTP(w, r)
 			return
 		}
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; media-src 'self' blob:; img-src 'self' data: blob: https://tile.openstreetmap.org; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'self'")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; media-src 'self' blob:; img-src 'self' data: blob: "+allowedTileOrigins()+"; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'self'")
 		http.FileServer(http.Dir("web/dist")).ServeHTTP(w, r)
 		return
 	}
@@ -287,6 +288,7 @@ func handler(w http.ResponseWriter, r *http.Request) {
 			if err := validateExternalURL(llmURL); err != nil {
 				panic("LLM URL: " + err.Error())
 			}
+			saveTileSettings(b.TileProvider, b.TileURL, b.TileAttribution)
 			run("insert into settings(k,v) values('whisper_url',?) on conflict(k) do update set v=excluded.v", whisperURL)
 			tr := strings.TrimSpace(b.Translator)
 			if tr == "" {
@@ -306,15 +308,17 @@ func handler(w http.ResponseWriter, r *http.Request) {
 			if b.AutoTranscribe {
 				enqueueAllUntranscribed()
 			}
+			resp := M{"tiles": currentTileConfig()}
 			if profileID == "main" {
 				saveBasicAuthSettings(b.BasicAuthEnabled, b.BasicAuthUser, b.BasicAuthPass)
 				if basicAuthEnabled() {
 					setMiniAppCookie(w, r, issueMiniAppSession())
-					out = M{"mauth": signMiniAppToken(time.Now())}
+					resp["mauth"] = signMiniAppToken(time.Now())
 				} else {
 					clearMiniAppCookie(w, r)
 				}
 			}
+			out = resp
 			select {
 			case speechWake <- struct{}{}:
 			default:
@@ -326,6 +330,10 @@ func handler(w http.ResponseWriter, r *http.Request) {
 			queued := retryFailedTranscripts()
 			out = M{"queued": queued, "stats": speechStats()}
 		case "/api/settings/test-connection":
+			if b.Key == "tiles" {
+				out = probeTileServer(r.Context(), b.Value)
+				break
+			}
 			target := strings.TrimSpace(b.Value)
 			if target == "" {
 				if b.Key == "whisper" {
@@ -445,9 +453,15 @@ func handler(w http.ResponseWriter, r *http.Request) {
 		case "/api/accounts":
 			out = rows("select id,label,display,owner from accounts order by rowid")
 		case "/api/mtproto/epoch":
-			out = M{"bootId": currentBootID()}
+			out = M{"bootId": currentBootID(), "tiles": currentTileConfig()}
+		case "/api/settings/tiles":
+			out = currentTileConfig()
+		case "/api/tiles":
+			serveTileProxy(w, r)
+			return
 		case "/api/settings/app":
 			_, _, basicAuthEnv := basicAuthEnvOverride()
+			activeTiles := currentTileConfig()
 			out = M{
 				"whisperUrl":         get("whisper_url"),
 				"whisperEnv":         strings.TrimSpace(os.Getenv("WHISPER_URL")),
@@ -462,6 +476,12 @@ func handler(w http.ResponseWriter, r *http.Request) {
 				"basicAuthUser":      basicAuthUser(),
 				"hasBasicAuthPass":   len(get("basic_auth_hash")) == 128 || basicAuthEnv,
 				"basicAuthEnvLocked": basicAuthEnv,
+				"tileProvider":       activeTiles.Provider,
+				"tileUrl":            get("tile_url"),
+				"tileEnv":            tileEnvTemplate(),
+				"tileAttribution":    get("tile_attribution"),
+				"tilePresets":        tilePresets,
+				"tiles":              activeTiles,
 			}
 		case "/api/status":
 			out = status()
@@ -586,6 +606,7 @@ func initDB() {
 	run(`CREATE INDEX IF NOT EXISTS chats_archived_id ON chats(archived,id);`)
 	run(`CREATE INDEX IF NOT EXISTS files_kind_hash ON files(kind,hash);`)
 	run(`CREATE INDEX IF NOT EXISTS messages_chat_id_desc ON messages(chat,id DESC,date);`)
+	seedBuiltinBots()
 	seedSystemFolder()
 	seedAuthors()
 

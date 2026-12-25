@@ -9,10 +9,11 @@ Self-hosted local Telegram archive backed by a native MTProto server and served 
 - **Built-in Mini Apps & Bots** (all inside Telegram Web, default `System` folder with sidebar folders enabled):
   - **Chat Archive** (`@archive_bot`) — connect Telegram accounts, preview and archive chats.
   - **Story Archive** (`@story_archive_bot`) — browse and save profile stories in full quality.
-  - **Settings** (`@archive_settings_bot`) — configure Whisper API URL, auto-transcription, LLM endpoint, and translator.
+  - **Settings** (`@archive_settings_bot`) — configure Whisper API URL, auto-transcription, LLM endpoint, map tile servers (built-in presets or custom XYZ server), translator, and HTTP Basic Auth.
   - **Archive AI** (`@archive_ai_bot`) — FTS5 + Whisper transcript search bot with optional OpenAI-compatible LLM (Ollama, LM Studio, OpenAI, etc.) and clickable message links.
 - **Saved Messages** — local writable notes, forwarding, and deletion.
 - **Voice & video transcription** — optional `whisper.cpp` sidecar with manual and automatic background transcription; transcripts are indexed for full-text search.
+- **Debug Showcase** — the System folder includes a test channel with polls, quizzes, reactions, media, transcripts, and a linked discussion.
 - **Translation** — `messages.translateText` via MyMemory (configurable in Settings).
 - **Multi-account & flexible hosting** — switch between multiple archived accounts in the sidebar; works on any port, domain, or subdomain with dynamic CSP origins.
 
@@ -40,7 +41,6 @@ services:
       - ./secrets:/run/secrets
       - ./data:/app/data
       - ./media:/app/media
-      - ./webk/upstream/dist:/app/webk/upstream/dist:ro
     security_opt: [no-new-privileges:true]
     cap_drop: [ALL]
 
@@ -58,6 +58,8 @@ services:
 ```
 
 Open `http://127.0.0.1:8080/` and launch **Chat Archive** to connect your Telegram account and start importing.
+
+To deploy a published image, replace `build: .` with `image: <registry>/<image>:<tag>` and run `docker compose up -d --pull always archive`. The image includes Web K and the Mini App. Remove any `./webk/upstream/dist` mount from older Compose files so the container serves the files bundled in the image.
 
 To run with Whisper:
 

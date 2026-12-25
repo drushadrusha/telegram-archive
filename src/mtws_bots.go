@@ -2,11 +2,13 @@ package main
 
 import (
 	_ "embed"
+	"fmt"
 	"net/url"
 	"os"
+	"strconv"
+	"strings"
 	"time"
 
-	"github.com/gotd/td/bin"
 	"github.com/gotd/td/tg"
 )
 
@@ -23,9 +25,9 @@ var settingsAvatarPNG []byte
 var aiAvatarPNG []byte
 
 const (
-	archiveBotPhotoID  int64 = 7770001001
-	storyBotPhotoID    int64 = 7770001011
-	settingsBotPhotoID int64 = 7770001031
+	archiveBotPhotoID  int64 = 7770001002
+	storyBotPhotoID    int64 = 7770001012
+	settingsBotPhotoID int64 = 7770001032
 )
 
 func botPhotoID(id int64) int64 {
@@ -52,6 +54,9 @@ func botAvatarBytes(photoID int64) []byte {
 	case aiBotPhotoID:
 		return aiAvatarPNG
 	}
+	if img := debugAvatarBytes(photoID); len(img) > 0 {
+		return img
+	}
 	return nil
 }
 
@@ -73,6 +78,13 @@ const (
 
 func localBot(id int64) bool {
 	return id == archiveBotID || id == storyBotID || id == settingsBotID || id == aiBotID
+}
+
+func localBotKey(key string) int64 {
+	if id := number(strings.TrimPrefix(key, "u")); strings.HasPrefix(key, "u") && localBot(id) {
+		return id
+	}
+	return 0
 }
 
 func botAppURL(id int64) string {
@@ -135,8 +147,8 @@ func archiveBotMeta(id int64) (msgID int, about, description, message, button st
 	case settingsBotID:
 		return settingsBotMsgID,
 			"Local Telegram Archive Settings Mini App",
-			"Configure Whisper transcription API URL and message translator right inside Telegram Web.",
-			"Open Settings to configure Whisper and translator.",
+			"Configure Whisper transcription, Archive AI, map tile servers, translator, and access security right inside Telegram Web.",
+			"Open Settings to configure Whisper, Archive AI, map tile servers, and security.",
 			"Open Settings"
 	case aiBotID:
 		return aiBotMsgID,
@@ -152,30 +164,49 @@ func archiveBotMeta(id int64) (msgID int, about, description, message, button st
 		"Open Chat Archive"
 }
 
-func archiveBotMessage(id int64) *tg.Message {
-	msgID, _, _, text, button := archiveBotMeta(id)
-	msg := &tg.Message{
-		ID:      msgID,
-		PeerID:  &tg.PeerUser{UserID: id},
-		FromID:  &tg.PeerUser{UserID: id},
-		Date:    int(time.Now().Unix()),
-		Message: text,
+func seedBuiltinBots() {
+	tx, err := db.Begin()
+	check(err)
+	defer tx.Rollback()
+
+	// Keep the first-start timestamp when upgrading an existing archive.
+	date := time.Now().Unix()
+	_, err = tx.Exec(`insert or ignore into settings(k,v) values('bots_init_date',?)`, strconv.FormatInt(date, 10))
+	check(err)
+	check(tx.QueryRow(`select cast(v as integer) from settings where k='bots_init_date'`).Scan(&date))
+	result, err := tx.Exec(`insert or ignore into settings(k,v) values('builtin_bots_seeded','1')`)
+	check(err)
+	n, err := result.RowsAffected()
+	check(err)
+	if n == 0 {
+		return
 	}
-	if button != "" {
-		msg.ReplyMarkup = &tg.ReplyInlineMarkup{
-			Rows: []tg.KeyboardInlineButtonRow{{
-				Buttons: []tg.KeyboardInlineButton{
-					{
-						Text: button,
-						Type: &tg.InlineButtonTypeWebView{
-							URL: signedBotAppURL(id),
-						},
-					},
-				},
-			}},
-		}
+
+	for _, id := range []int64{archiveBotID, storyBotID, settingsBotID, aiBotID} {
+		key := fmt.Sprintf("u%d", id)
+		_, err = tx.Exec(`insert into chats(id,title,kind,archived,avatar) values(?,?,'Bot',0,'')
+			on conflict(id) do update set kind=excluded.kind`, key, archiveBotUser(id).FirstName)
+		check(err)
+		msgID, _, _, text, _ := archiveBotMeta(id)
+		msg := Message{ID: msgID, Chat: key, Sender: key, Date: int(date), Text: text}
+		_, err = tx.Exec(`insert or ignore into messages(chat,id,date,body,text) values(?,?,?,?,?)`,
+			key, msg.ID, msg.Date, js(msg), text)
+		check(err)
 	}
-	return msg
+	check(tx.Commit())
+}
+
+func botWelcomeMarkup(id int64, msgID int) tg.ReplyMarkupClass {
+	welcomeID, _, _, _, button := archiveBotMeta(id)
+	if msgID != welcomeID || button == "" {
+		return nil
+	}
+	return &tg.ReplyInlineMarkup{Rows: []tg.KeyboardInlineButtonRow{{
+		Buttons: []tg.KeyboardInlineButton{{
+			Text: button,
+			Type: &tg.InlineButtonTypeWebView{URL: signedBotAppURL(id)},
+		}},
+	}}}
 }
 
 func archiveBotFullUser(id int64) *tg.UsersUserFull {
@@ -203,48 +234,8 @@ func archiveBotFullUser(id int64) *tg.UsersUserFull {
 	}
 }
 
-func injectArchiveBotDialog(res bin.Encoder, id int64, folder int, pinned bool) bin.Encoder {
-	bot := archiveBotUser(id)
-	msg := archiveBotMessage(id)
-	dlg := &tg.Dialog{
-		Pinned:     pinned,
-		Peer:       &tg.PeerUser{UserID: id},
-		TopMessage: msg.ID,
-		NotifySettings: tg.PeerNotifySettings{
-			MuteUntil: 2147483647,
-		},
-	}
-	if folder != 0 {
-		dlg.SetFolderID(folder)
-	}
-	addDialog := func(list []tg.DialogClass) []tg.DialogClass {
-		if pinned {
-			return append([]tg.DialogClass{dlg}, list...)
-		}
-		return append(list, dlg)
-	}
-	switch v := res.(type) {
-	case *tg.MessagesDialogs:
-		cp := *v
-		cp.Dialogs = addDialog(v.Dialogs)
-		cp.Messages = append([]tg.MessageClass{msg}, v.Messages...)
-		cp.Users = append([]tg.UserClass{bot}, v.Users...)
-		return &cp
-	case *tg.MessagesDialogsSlice:
-		cp := *v
-		cp.Count++
-		cp.Dialogs = addDialog(v.Dialogs)
-		cp.Messages = append([]tg.MessageClass{msg}, v.Messages...)
-		cp.Users = append([]tg.UserClass{bot}, v.Users...)
-		return &cp
-	default:
-		return res
-	}
-}
-
 // legacyUserFull encodes users.userFull with layer 233 userFull#b90c2afd so
 // Telegram Web K can parse user profiles without Constructor not found errors.
 type legacyUserFull struct {
 	raw *tg.UsersUserFull
 }
-

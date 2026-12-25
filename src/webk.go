@@ -26,8 +26,10 @@ func requestScheme(r *http.Request) string {
 	if r.TLS != nil {
 		return "https"
 	}
-	if strings.EqualFold(strings.TrimSpace(r.Header.Get("X-Forwarded-Proto")), "https") {
-		return "https"
+	if xfp := strings.TrimSpace(r.Header.Get("X-Forwarded-Proto")); xfp != "" {
+		if first, _, _ := strings.Cut(xfp, ","); strings.EqualFold(strings.TrimSpace(first), "https") {
+			return "https"
+		}
 	}
 	return "http"
 }
@@ -74,13 +76,15 @@ func initWebKStatic() {
 		p := r.URL.Path
 		if p == "/" || strings.HasSuffix(p, ".html") || strings.HasSuffix(p, ".webmanifest") {
 			w.Header().Set("Cache-Control", "no-store")
+		} else if basicAuthEnabled() {
+			w.Header().Set("Cache-Control", "private, max-age=31536000, immutable")
 		} else {
 			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 		}
 		setCommonSecurityHeaders(w, r)
 		frameOrigins := allowedMiniAppOrigins(r)
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' blob:; worker-src 'self' blob:; connect-src 'self' wss: ws: blob: data:; frame-src "+frameOrigins+"; img-src 'self' data: blob: https://tile.openstreetmap.org; media-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
-		if p == "/site_apple.webmanifest" {
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' blob:; worker-src 'self' blob:; connect-src 'self' wss: ws: blob: data:; frame-src "+frameOrigins+"; img-src 'self' data: blob: "+allowedTileOrigins()+"; media-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
+		if p == "/site_apple.webmanifest" || p == "/site.webmanifest" {
 			w.Header().Set("Content-Type", "application/manifest+json")
 			_, _ = w.Write([]byte(`{"name":"Telegram Archive","short_name":"Archive","display":"standalone"}`))
 			return

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -114,7 +115,6 @@ from peers p`)
 	return out
 }
 
-
 func (w *wsArchiveRPC) closeAll() {
 	w.sessions.Range(func(k, v any) bool {
 		w.sessions.Delete(k)
@@ -136,7 +136,6 @@ func (w *wsArchiveRPC) session(keyID [8]byte) (*wsSession, bool) {
 	}
 	return s, true
 }
-
 
 func (w *wsArchiveRPC) sweepIdleSessions() {
 	cutoff := time.Now().Add(-24 * time.Hour)
@@ -286,14 +285,6 @@ func (w *wsArchiveRPC) OnMessage(s *tgtest.Server, r *tgtest.Request) (err error
 			e = err
 			break
 		}
-		if (q.FolderID == 0 || q.FolderID == 1) && q.OffsetID == 0 && q.OffsetDate == 0 {
-			for _, botID := range []int64{aiBotID, settingsBotID, storyBotID, archiveBotID} {
-				bf, bp, _ := a.botDialogState(botID)
-				if bf == q.FolderID {
-					res = injectArchiveBotDialog(res, botID, bf, bp > 0)
-				}
-			}
-		}
 		if l := w.clientLayer(r.Session.AuthKey.ID); l > 0 && l < 237 {
 			return s.SendResult(r, legacyDialogs{res})
 		}
@@ -338,19 +329,6 @@ func (w *wsArchiveRPC) OnMessage(s *tgtest.Server, r *tgtest.Request) (err error
 		var q tg.MessagesGetHistoryRequest
 		if q.Decode(r.Buf) != nil {
 			return tgerr.New(400, "BAD_REQUEST")
-		}
-		if p, ok := q.Peer.(*tg.InputPeerUser); ok && localBot(p.UserID) {
-			if p.UserID == aiBotID {
-				hist, err := a.aiBotHistory(q)
-				if err != nil {
-					return err
-				}
-				return s.SendResult(r, hist)
-			}
-			return s.SendResult(r, &tg.MessagesMessages{
-				Messages: []tg.MessageClass{archiveBotMessage(p.UserID)},
-				Users:    []tg.UserClass{archiveBotUser(p.UserID)},
-			})
 		}
 		result, e = a.history(q)
 		if tgerr.Is(e, "PEER_ID_INVALID") {
@@ -408,7 +386,10 @@ func (w *wsArchiveRPC) OnMessage(s *tgtest.Server, r *tgtest.Request) (err error
 		sess.mu.Unlock()
 		result = &tg.UpdatesState{Date: now, Pts: pts, Qts: 1, Seq: seq}
 	case tg.UpdatesGetDifferenceRequestTypeID:
-		result = &tg.UpdatesDifferenceEmpty{Date: now, Seq: 1}
+		sess.mu.Lock()
+		seq := max(1, sess.seq)
+		sess.mu.Unlock()
+		result = &tg.UpdatesDifferenceEmpty{Date: now, Seq: seq}
 	case tg.AccountGetContentSettingsRequestTypeID:
 		result = &tg.AccountContentSettings{}
 	case tg.MessagesGetAllDraftsRequestTypeID:
@@ -646,7 +627,18 @@ func (w *wsArchiveRPC) OnMessage(s *tgtest.Server, r *tgtest.Request) (err error
 		result = res
 	case tg.StoriesGetStoriesByIDRequestTypeID:
 		var q tg.StoriesGetStoriesByIDRequest
-		_ = q.Decode(r.Buf)
+		if q.Decode(r.Buf) != nil {
+			return tgerr.New(400, "BAD_REQUEST")
+		}
+		if a.peerKey(q.Peer) == fmt.Sprint("u", debugUserAliceID) {
+			res := &tg.StoriesStories{Users: []tg.UserClass{debugUser(debugUserAliceID)}}
+			if slices.Contains(q.ID, debugStoryID) {
+				res.Stories = []tg.StoryItemClass{debugStory()}
+				res.Count = 1
+			}
+			result = res
+			break
+		}
 		want := map[int]bool{}
 		for _, sid := range q.ID {
 			want[sid] = true
@@ -732,14 +724,6 @@ func (w *wsArchiveRPC) OnMessage(s *tgtest.Server, r *tgtest.Request) (err error
 			if err != nil {
 				return tgerr.New(500, "SAVE_FAILED")
 			}
-			sess.mu.Lock()
-			userPts := max(1, sess.pts)
-			curSeq := max(1, sess.seq)
-			tgSess := sess.updatesSess
-			hasUpd := sess.hasUpdates
-			fallbackSess := sess.tgSess
-			hasFallback := sess.hasSess
-			sess.mu.Unlock()
 			go func() {
 				ctx, cancel := context.WithTimeout(context.Background(), 100*time.Second)
 				defer cancel()
@@ -752,8 +736,10 @@ func (w *wsArchiveRPC) OnMessage(s *tgtest.Server, r *tgtest.Request) (err error
 				// Ensure Web K processes the sendMessage RPC response before the bot reply arrives.
 				time.Sleep(50 * time.Millisecond)
 				sess.mu.Lock()
-				botPts := max(1, sess.pts)
-				botSeq := max(1, sess.seq)
+				tgSess := sess.updatesSess
+				hasUpd := sess.hasUpdates
+				fallbackSess := sess.tgSess
+				hasFallback := sess.hasSess
 				sess.mu.Unlock()
 				sendTo := tgSess
 				if !hasUpd {
@@ -763,10 +749,10 @@ func (w *wsArchiveRPC) OnMessage(s *tgtest.Server, r *tgtest.Request) (err error
 					sendTo = fallbackSess
 				}
 				upd := &tg.Updates{
-					Updates: []tg.UpdateClass{&tg.UpdateNewMessage{Message: replyMsg, Pts: botPts, PtsCount: 0}},
+					Updates: []tg.UpdateClass{&tg.UpdateNewMessage{Message: replyMsg, Pts: 1, PtsCount: 0}},
 					Users:   []tg.UserClass{archiveBotUser(aiBotID)},
 					Date:    int(time.Now().Unix()),
-					Seq:     botSeq,
+					Seq:     0,
 				}
 				if err := s.Send(ctx, sendTo, tgtest.MessageFromServer, upd); err != nil && hasUpd && hasFallback && fallbackSess.ID != sendTo.ID {
 					_ = s.Send(ctx, fallbackSess, tgtest.MessageFromServer, upd)
@@ -775,11 +761,11 @@ func (w *wsArchiveRPC) OnMessage(s *tgtest.Server, r *tgtest.Request) (err error
 			return s.SendResult(r, &tg.Updates{
 				Updates: []tg.UpdateClass{
 					&tg.UpdateMessageID{ID: msgID, RandomID: q.RandomID},
-					&tg.UpdateNewMessage{Message: wireMsg, Pts: userPts, PtsCount: 0},
+					&tg.UpdateNewMessage{Message: wireMsg, Pts: 1, PtsCount: 0},
 				},
 				Users: []tg.UserClass{archiveBotUser(aiBotID), a.user(a.self)},
 				Date:  now,
-				Seq:   curSeq,
+				Seq:   0,
 			})
 		}
 		if target != selfKey {
@@ -960,10 +946,187 @@ func (w *wsArchiveRPC) OnMessage(s *tgtest.Server, r *tgtest.Request) (err error
 	case tg.UpdatesGetChannelDifferenceRequestTypeID:
 		result = &tg.UpdatesChannelDifferenceEmpty{Final: true, Pts: 1}
 	case tg.MessagesGetMessagesReactionsRequestTypeID:
+		var q tg.MessagesGetMessagesReactionsRequest
+		if q.Decode(r.Buf) != nil {
+			return tgerr.New(400, "BAD_REQUEST")
+		}
 		sess.mu.Lock()
 		seq := max(1, sess.seq)
 		sess.mu.Unlock()
-		result = &tg.Updates{Date: now, Seq: seq}
+		result = a.messagesReactions(&q, now, seq)
+	case tg.MessagesGetMessageReactionsListRequestTypeID:
+		var q tg.MessagesGetMessageReactionsListRequest
+		if q.Decode(r.Buf) != nil {
+			return tgerr.New(400, "BAD_REQUEST")
+		}
+		if cid, ok := a.isLogChannelKey(a.peerKey(q.Peer)); ok && isDebugChannel(cid) {
+			result = a.debugReactionList(cid, &q)
+		} else {
+			result = &tg.MessagesMessageReactionsList{}
+		}
+	case tg.MessagesSendReactionRequestTypeID:
+		var q tg.MessagesSendReactionRequest
+		if q.Decode(r.Buf) != nil {
+			return tgerr.New(400, "BAD_REQUEST")
+		}
+		sess.mu.Lock()
+		sess.seq++
+		seq := sess.seq
+		sess.mu.Unlock()
+		if cid, ok := a.isLogChannelKey(a.peerKey(q.Peer)); ok && isDebugChannel(cid) {
+			chosen, _ := q.GetReaction()
+			result = a.toggleDebugReaction(cid, q.MsgID, chosen, now, seq)
+		} else {
+			result = &tg.Updates{Date: now, Seq: seq}
+		}
+	case tg.MessagesSendVoteRequestTypeID:
+		var q tg.MessagesSendVoteRequest
+		if q.Decode(r.Buf) != nil {
+			return tgerr.New(400, "BAD_REQUEST")
+		}
+		sess.mu.Lock()
+		sess.seq++
+		seq := sess.seq
+		sess.mu.Unlock()
+		if cid, ok := a.isLogChannelKey(a.peerKey(q.Peer)); ok && cid == debugShowcaseChannelID {
+			result, e = a.voteDebugPoll(q.MsgID, q.Options, now, seq)
+		} else {
+			return tgerr.New(403, "ARCHIVE_READ_ONLY")
+		}
+	case tg.MessagesGetPollResultsRequestTypeID:
+		var q tg.MessagesGetPollResultsRequest
+		if q.Decode(r.Buf) != nil {
+			return tgerr.New(400, "BAD_REQUEST")
+		}
+		sess.mu.Lock()
+		seq := max(1, sess.seq)
+		sess.mu.Unlock()
+		if cid, ok := a.isLogChannelKey(a.peerKey(q.Peer)); ok && cid == debugShowcaseChannelID {
+			result = a.debugPollResults(q.MsgID, now, seq)
+		} else {
+			result = &tg.Updates{Date: now, Seq: seq}
+		}
+	case tg.MessagesGetPollVotesRequestTypeID:
+		var q tg.MessagesGetPollVotesRequest
+		if q.Decode(r.Buf) != nil {
+			return tgerr.New(400, "BAD_REQUEST")
+		}
+		if cid, ok := a.isLogChannelKey(a.peerKey(q.Peer)); ok && cid == debugShowcaseChannelID {
+			result = a.debugPollVotes(&q)
+		} else {
+			result = &tg.MessagesVotesList{}
+		}
+	case tg.MessagesToggleTodoCompletedRequestTypeID:
+		var q tg.MessagesToggleTodoCompletedRequest
+		if q.Decode(r.Buf) != nil {
+			return tgerr.New(400, "BAD_REQUEST")
+		}
+		sess.mu.Lock()
+		sess.seq++
+		seq := sess.seq
+		sess.mu.Unlock()
+		if cid, ok := a.isLogChannelKey(a.peerKey(q.Peer)); ok && cid == debugShowcaseChannelID {
+			result = a.toggleDebugTodo(q.MsgID, q.Completed, q.Incompleted, now, seq)
+		} else {
+			return tgerr.New(403, "ARCHIVE_READ_ONLY")
+		}
+	case tg.MessagesGetBotCallbackAnswerRequestTypeID:
+		var q tg.MessagesGetBotCallbackAnswerRequest
+		if q.Decode(r.Buf) != nil {
+			return tgerr.New(400, "BAD_REQUEST")
+		}
+		if cid, ok := a.isLogChannelKey(a.peerKey(q.Peer)); ok && isDebugChannel(cid) {
+			data, _ := q.GetData()
+			result = debugCallbackAnswer(data)
+		} else {
+			ans := &tg.MessagesBotCallbackAnswer{CacheTime: 0}
+			ans.SetMessage("Archived inline button (read-only)")
+			ans.SetFlags()
+			result = ans
+		}
+	case tg.MessagesGetSponsoredMessagesRequestTypeID:
+		result = &tg.MessagesSponsoredMessagesEmpty{}
+	case tg.MessagesGetMessagesViewsRequestTypeID:
+		var q tg.MessagesGetMessagesViewsRequest
+		if q.Decode(r.Buf) != nil {
+			return tgerr.New(400, "BAD_REQUEST")
+		}
+		result = a.messagesViews(&q)
+	case tg.AccountGetNotifySettingsRequestTypeID:
+		var q tg.AccountGetNotifySettingsRequest
+		var ns tg.PeerNotifySettings
+		if q.Decode(r.Buf) == nil {
+			if np, ok := q.Peer.(*tg.InputNotifyPeer); ok {
+				pk := a.peerKey(np.Peer)
+				if cid, ok := a.isLogChannelKey(pk); ok {
+					ns = a.logChannelNotifySettings(cid)
+				} else if strings.HasPrefix(pk, "u") {
+					if uid := number(pk[1:]); localBot(uid) {
+						ns = a.botNotifySettings(uid)
+					}
+				}
+			}
+		}
+		result = &ns
+	case tg.AccountUpdateNotifySettingsRequestTypeID:
+		var q tg.AccountUpdateNotifySettingsRequest
+		if q.Decode(r.Buf) == nil {
+			if np, ok := q.Peer.(*tg.InputNotifyPeer); ok {
+				key := a.peerKey(np.Peer)
+				if key != "" {
+					muteUntil := q.Settings.MuteUntil
+					if wdb, closeDB, err := a.writableDB(); err == nil {
+						if muteUntil > 0 {
+							_, _ = wdb.Exec(`insert into settings(k,v) values(?,?) on conflict(k) do update set v=excluded.v`, "mute:"+key, fmt.Sprint(muteUntil))
+						} else {
+							_, _ = wdb.Exec(`delete from settings where k=?`, "mute:"+key)
+						}
+						closeDB()
+					}
+					archiveDataVersion.Add(1)
+					var ns tg.PeerNotifySettings
+					if muteUntil > 0 {
+						ns.SetMuteUntil(muteUntil)
+					}
+					sess.mu.Lock()
+					sess.seq++
+					curSeq := sess.seq
+					sess.mu.Unlock()
+					upd := &tg.Updates{
+						Updates: []tg.UpdateClass{
+							&tg.UpdateNotifySettings{
+								Peer:           &tg.NotifyPeer{Peer: wirePeer(key)},
+								NotifySettings: ns,
+							},
+						},
+						Date: now,
+						Seq:  curSeq,
+					}
+					if sess.hasUpdates {
+						_ = s.Send(r.RequestCtx, sess.updatesSess, tgtest.MessageFromServer, upd)
+					} else if sess.hasSess {
+						_ = s.Send(r.RequestCtx, sess.tgSess, tgtest.MessageFromServer, upd)
+					}
+				}
+			}
+		}
+		return s.SendBool(r, true)
+	case tg.MessagesReportReadMetricsRequestTypeID:
+		result = &tg.BoolTrue{}
+	case tg.AccountGetWallPaperRequestTypeID:
+		var q tg.AccountGetWallPaperRequest
+		if q.Decode(r.Buf) != nil {
+			return tgerr.New(400, "BAD_REQUEST")
+		}
+		if wp, ok := loadWallPaper(r.RequestCtx, q.Wallpaper); ok {
+			result = wp
+		} else {
+			return tgerr.New(400, "WALLPAPER_INVALID")
+		}
+	case tg.AccountInstallWallPaperRequestTypeID,
+		tg.AccountSaveWallPaperRequestTypeID,
+		tg.AccountResetWallPapersRequestTypeID:
+		return s.SendBool(r, true)
 	case tg.ChannelsGetChannelRecommendationsRequestTypeID:
 		result = &tg.MessagesChats{}
 	case tg.AccountGetPrivacyRequestTypeID:
@@ -1016,17 +1179,29 @@ func (w *wsArchiveRPC) OnMessage(s *tgtest.Server, r *tgtest.Request) (err error
 			}
 		} else if len(q.ID) > 0 && q.Peer != nil {
 			chat := a.peerKey(q.Peer)
-			for _, mid := range q.ID {
-				var body string
-				if a.archive.QueryRow(`select body from messages where chat=? and id=?`, chat, mid).Scan(&body) == nil {
-					var m Message
-					if json.Unmarshal([]byte(body), &m) == nil {
-						inputs = append(inputs, m.Text)
+			if cid, ok := a.isLogChannelKey(chat); ok && isDebugChannel(cid) {
+				byID := map[int]string{}
+				for _, dm := range a.debugChannelMessages(cid) {
+					if msg, ok := dm.(*tg.Message); ok {
+						byID[msg.ID] = msg.Message
+					}
+				}
+				for _, mid := range q.ID {
+					inputs = append(inputs, byID[mid])
+				}
+			} else {
+				for _, mid := range q.ID {
+					var body string
+					if a.archive.QueryRow(`select body from messages where chat=? and id=?`, chat, mid).Scan(&body) == nil {
+						var m Message
+						if json.Unmarshal([]byte(body), &m) == nil {
+							inputs = append(inputs, m.Text)
+						} else {
+							inputs = append(inputs, "")
+						}
 					} else {
 						inputs = append(inputs, "")
 					}
-				} else {
-					inputs = append(inputs, "")
 				}
 			}
 		}
@@ -1047,7 +1222,17 @@ func (w *wsArchiveRPC) OnMessage(s *tgtest.Server, r *tgtest.Request) (err error
 	case tg.MessagesGetStickersRequestTypeID:
 		result = &tg.MessagesStickers{}
 	case tg.MessagesGetAvailableReactionsRequestTypeID:
-		result = &tg.MessagesAvailableReactions{}
+		var q tg.MessagesGetAvailableReactionsRequest
+		_ = q.Decode(r.Buf)
+		if avail, ok := loadAvailableReactions(a.archive); ok {
+			if q.Hash != 0 && q.Hash == avail.Hash {
+				result = &tg.MessagesAvailableReactionsNotModified{}
+			} else {
+				result = avail
+			}
+		} else {
+			result = &tg.MessagesAvailableReactions{}
+		}
 	case tg.MessagesGetTopReactionsRequestTypeID:
 		result = &tg.MessagesReactions{}
 	case tg.LangpackGetDifferenceRequestTypeID:
@@ -1242,8 +1427,6 @@ func (w *wsArchiveRPC) OnMessage(s *tgtest.Server, r *tgtest.Request) (err error
 		result = &tg.ContactsContactBirthdays{}
 	case tg.HelpGetPromoDataRequestTypeID:
 		result = &tg.HelpPromoDataEmpty{Expires: now + 3600}
-	case tg.AccountGetNotifySettingsRequestTypeID:
-		result = &tg.PeerNotifySettings{}
 	case tg.MessagesReceivedMessagesRequestTypeID:
 		return s.SendVector(r)
 	case tg.StoriesGetAllReadPeerStoriesRequestTypeID:
@@ -1298,9 +1481,16 @@ func (w *wsArchiveRPC) OnMessage(s *tgtest.Server, r *tgtest.Request) (err error
 		if chat == "" {
 			return tgerr.New(400, "PEER_ID_INVALID")
 		}
+		if cid, ok := a.isLogChannelKey(chat); ok && cid == debugShowcaseChannelID {
+			return s.SendResult(r, &tg.MessagesTranscribedAudio{
+				TranscriptionID: int64(q.MsgID)<<32 | 7,
+				Text:            "Debug Showcase instant transcript: voice notes and round video messages support collapsible speech-to-text right inside Telegram Web K.",
+			})
+		}
 		var key, hash string
 		err := a.archive.QueryRow(`select f.key, f.hash from refs r join files f on f.key=r.key
- where r.chat=? and r.id=? and f.kind in ('Voice','Video messages','Music','Videos') and f.hash!='' limit 1`, chat, q.MsgID).Scan(&key, &hash)
+ join chats c on c.id=r.chat and c.archived=1
+ where r.chat=? and r.id=? and f.kind in ('Voice','Video messages','Music','Videos') and length(f.hash)=64 limit 1`, chat, q.MsgID).Scan(&key, &hash)
 		if err != nil || key == "" || len(hash) != 64 {
 			return tgerr.New(400, "MSG_VOICE_MISSING")
 		}
@@ -1324,7 +1514,7 @@ func (w *wsArchiveRPC) OnMessage(s *tgtest.Server, r *tgtest.Request) (err error
 			return err
 		}
 		// Push updateTranscribedAudio over the encrypted MTProto WebSocket once local whisper.cpp finishes.
-		go func(ctx context.Context, session tgtest.Session, archiveDB *sql.DB, peer tg.PeerClass, msgID int, txID int64, hash string) {
+		go func(ctx context.Context, reqSession tgtest.Session, archiveDB *sql.DB, peer tg.PeerClass, msgID int, txID int64, hash string) {
 			ticker := time.NewTicker(500 * time.Millisecond)
 			defer ticker.Stop()
 			deadline := time.NewTimer(30 * time.Minute)
@@ -1344,7 +1534,7 @@ func (w *wsArchiveRPC) OnMessage(s *tgtest.Server, r *tgtest.Request) (err error
 						return
 					}
 					if st == "done" || st == "failed" {
-						_ = s.Send(ctx, session, tgtest.MessageFromServer, &tg.UpdateShort{
+						upd := &tg.UpdateShort{
 							Update: &tg.UpdateTranscribedAudio{
 								Peer:            peer,
 								MsgID:           msgID,
@@ -1352,12 +1542,18 @@ func (w *wsArchiveRPC) OnMessage(s *tgtest.Server, r *tgtest.Request) (err error
 								Text:            txt,
 							},
 							Date: int(time.Now().Unix()),
-						})
+						}
+						sess.mu.Lock()
+						targetSess, hasUpd := sess.updatesSess, sess.hasUpdates
+						sess.mu.Unlock()
+						if err := s.Send(ctx, reqSession, tgtest.MessageFromServer, upd); err != nil && hasUpd && targetSess.ID != reqSession.ID {
+							_ = s.Send(ctx, targetSess, tgtest.MessageFromServer, upd)
+						}
 						return
 					}
 				}
 			}
-		}(r.RequestCtx, r.Session, a.archive, wirePeer(chat), q.MsgID, txID, hash)
+		}(context.Background(), r.Session, a.archive, wirePeer(chat), q.MsgID, txID, hash)
 		return nil
 	case tg.MessagesRequestWebViewRequestTypeID:
 		var q tg.MessagesRequestWebViewRequest
@@ -1423,4 +1619,3 @@ func (w *wsArchiveRPC) OnMessage(s *tgtest.Server, r *tgtest.Request) (err error
 	}
 	return s.SendResult(r, result)
 }
-

@@ -68,6 +68,12 @@ func (a *archiveRPC) peerKey(p tg.InputPeerClass) string {
 	return ""
 }
 func (a *archiveRPC) user(id int64) *tg.User {
+	if localBot(id) {
+		return archiveBotUser(id)
+	}
+	if u := debugUser(id); u != nil {
+		return u
+	}
 	if id == importedSavedID {
 		return &tg.User{
 			ID:         importedSavedID,
@@ -282,7 +288,7 @@ func (a *archiveRPC) dialogs(q tg.MessagesGetDialogsRequest) (bin.Encoder, error
 	var res tg.MessagesDialogsSlice
 	var entities wireEntities
 	folder := q.FolderID
-	err := a.archive.QueryRow(`select count(*) from chats c left join dialog_state ds on ds.chat=c.id where c.archived=1 and coalesce(ds.folder,0)=?`, folder).Scan(&res.Count)
+	err := a.archive.QueryRow(`select count(*) from chats c left join dialog_state ds on ds.chat=c.id where (c.archived=1 or c.kind='Bot') and coalesce(ds.folder,0)=?`, folder).Scan(&res.Count)
 	if err != nil {
 		return nil, err
 	}
@@ -291,7 +297,7 @@ func (a *archiveRPC) dialogs(q tg.MessagesGetDialogsRequest) (bin.Encoder, error
         (select id from messages where chat=c.id order by id desc limit 1) top
  from chats c
  left join dialog_state ds on ds.chat=c.id
- where c.archived=1 and coalesce(ds.folder,0)=?4)
+ where (c.archived=1 or c.kind='Bot') and coalesce(ds.folder,0)=?4)
  select l.id,l.title,l.kind,l.folder,l.pinned,coalesce(m.id,0),coalesce(m.body,''),m.raw
  from last l left join messages m on m.chat=l.id and m.id=l.top
  where ((?1=0 and ?2='') or l.pinned>0 or coalesce(m.date,0)<?1 or (coalesce(m.date,0)=?1 and l.id>?2))
@@ -331,6 +337,9 @@ func (a *archiveRPC) dialogs(q tg.MessagesGetDialogsRequest) (bin.Encoder, error
 		if d.folder != 0 {
 			dlg.SetFolderID(d.folder)
 		}
+		if uid := localBotKey(d.key); uid != 0 {
+			dlg.NotifySettings = a.botNotifySettings(uid)
+		}
 		res.Dialogs = append(res.Dialogs, dlg)
 		if d.top != 0 {
 			var m Message
@@ -341,8 +350,12 @@ func (a *archiveRPC) dialogs(q tg.MessagesGetDialogsRequest) (bin.Encoder, error
 			res.Messages = append(res.Messages, a.wireMessage(d.key, m, d.raw))
 		}
 	}
-	if folder == 0 && q.OffsetDate == 0 {
+	if q.OffsetDate == 0 {
 		for _, chID := range localLogChannelIDs {
+			chFolder, _ := a.logChannelDialogState(chID)
+			if chFolder != folder {
+				continue
+			}
 			dlg, msg, chats, users := a.logChannelDialog(chID)
 			res.Dialogs = append([]tg.DialogClass{dlg}, res.Dialogs...)
 			if msg != nil {
@@ -383,29 +396,9 @@ func (a *archiveRPC) peerDialogs(q tg.MessagesGetPeerDialogsRequest, state tg.Up
 				continue
 			}
 		}
-		if strings.HasPrefix(key, "u") {
-			var uid int64
-			if _, err := fmt.Sscan(key[1:], &uid); err == nil && localBot(uid) {
-				botUser := archiveBotUser(uid)
-				msg := archiveBotMessage(uid)
-				folder, pinned, _ := a.botDialogState(uid)
-				entities.users = append(entities.users, botUser)
-				dlg := &tg.Dialog{
-					Peer:       &tg.PeerUser{UserID: uid},
-					Pinned:     pinned > 0,
-					TopMessage: msg.GetID(),
-				}
-				if folder != 0 {
-					dlg.SetFolderID(folder)
-				}
-				res.Dialogs = append(res.Dialogs, dlg)
-				res.Messages = append(res.Messages, msg)
-				continue
-			}
-		}
 		var title, kind string
 		var folder, pinned int
-		if a.archive.QueryRow("select c.title,c.kind,coalesce(ds.folder,0),coalesce(ds.pinned,0) from chats c left join dialog_state ds on ds.chat=c.id where c.id=? and c.archived=1", key).Scan(&title, &kind, &folder, &pinned) != nil {
+		if a.archive.QueryRow("select c.title,c.kind,coalesce(ds.folder,0),coalesce(ds.pinned,0) from chats c left join dialog_state ds on ds.chat=c.id where c.id=? and (c.archived=1 or c.kind='Bot')", key).Scan(&title, &kind, &folder, &pinned) != nil {
 			continue
 		}
 		var top int
@@ -423,6 +416,9 @@ func (a *archiveRPC) peerDialogs(q tg.MessagesGetPeerDialogsRequest, state tg.Up
 		if folder != 0 {
 			dlg.SetFolderID(folder)
 		}
+		if uid := localBotKey(key); uid != 0 {
+			dlg.NotifySettings = a.botNotifySettings(uid)
+		}
 		res.Dialogs = append(res.Dialogs, dlg)
 		if top != 0 {
 			var m Message
@@ -437,13 +433,15 @@ func (a *archiveRPC) peerDialogs(q tg.MessagesGetPeerDialogsRequest, state tg.Up
 	return res, nil
 }
 
-func (a *archiveRPC) botDialogState(id int64) (folder, pinned int, hasRow bool) {
-	key := fmt.Sprintf("u%d", id)
-	if err := a.archive.QueryRow(`select folder, pinned from dialog_state where chat=?`, key).Scan(&folder, &pinned); err == nil {
-		return folder, pinned, true
+func (a *archiveRPC) botNotifySettings(id int64) tg.PeerNotifySettings {
+	var ns tg.PeerNotifySettings
+	var raw string
+	if a.archive != nil && a.archive.QueryRow(`select v from settings where k=?`, fmt.Sprintf("mute:u%d", id)).Scan(&raw) == nil {
+		if v := number(raw); v > 0 {
+			ns.SetMuteUntil(int(v))
+		}
 	}
-	// Default for built-in bots: visible in main folder and pinned at top.
-	return 0, 1, false
+	return ns
 }
 
 func (a *archiveRPC) setDialogFolder(key string, folder int) error {
@@ -538,7 +536,7 @@ func (a *archiveRPC) pinnedDialogs(folder int, state tg.UpdatesState) (*tg.Messa
         (select id from messages where chat=c.id order by id desc limit 1) top
  from chats c
  join dialog_state ds on ds.chat=c.id
- where c.archived=1 and ds.folder=? and ds.pinned>0)
+ where (c.archived=1 or c.kind='Bot') and ds.folder=? and ds.pinned>0)
  select l.id,l.title,l.kind,l.folder,coalesce(m.id,0),coalesce(m.body,''),m.raw
  from last l left join messages m on m.chat=l.id and m.id=l.top
  order by l.pinned desc`, folder)
@@ -564,6 +562,9 @@ func (a *archiveRPC) pinnedDialogs(folder int, state tg.UpdatesState) (*tg.Messa
 		if f != 0 {
 			dlg.SetFolderID(f)
 		}
+		if uid := localBotKey(key); uid != 0 {
+			dlg.NotifySettings = a.botNotifySettings(uid)
+		}
 		res.Dialogs = append(res.Dialogs, dlg)
 		if top != 0 {
 			var m Message
@@ -575,24 +576,18 @@ func (a *archiveRPC) pinnedDialogs(folder int, state tg.UpdatesState) (*tg.Messa
 	}
 	res.Users = entities.users
 	res.Chats = entities.chats
-	for _, botID := range []int64{aiBotID, settingsBotID, storyBotID, archiveBotID} {
-		bf, bp, _ := a.botDialogState(botID)
-		if bf != folder || bp <= 0 {
+	for _, chID := range localLogChannelIDs {
+		cf, cp := a.logChannelDialogState(chID)
+		if cf != folder || cp <= 0 {
 			continue
 		}
-		botUser := archiveBotUser(botID)
-		msg := archiveBotMessage(botID)
-		dlg := &tg.Dialog{
-			Peer:       &tg.PeerUser{UserID: botID},
-			Pinned:     true,
-			TopMessage: msg.GetID(),
-		}
-		if bf != 0 {
-			dlg.SetFolderID(bf)
-		}
+		dlg, msg, chats, users := a.logChannelDialog(chID)
 		res.Dialogs = append([]tg.DialogClass{dlg}, res.Dialogs...)
-		res.Messages = append([]tg.MessageClass{msg}, res.Messages...)
-		res.Users = append([]tg.UserClass{botUser}, res.Users...)
+		if msg != nil {
+			res.Messages = append([]tg.MessageClass{msg}, res.Messages...)
+		}
+		res.Chats = append(chats, res.Chats...)
+		res.Users = append(users, res.Users...)
 	}
 	return res, nil
 }
@@ -602,7 +597,7 @@ func (a *archiveRPC) history(q tg.MessagesGetHistoryRequest) (bin.Encoder, error
 		return a.logChannelHistory(cid, q)
 	}
 	var title, kind string
-	if key == "" || a.archive.QueryRow("select title,kind from chats where id=? and archived=1", key).Scan(&title, &kind) != nil {
+	if key == "" || a.archive.QueryRow("select title,kind from chats where id=? and (archived=1 or kind='Bot')", key).Scan(&title, &kind) != nil {
 		return nil, tgerr.New(400, "PEER_ID_INVALID")
 	}
 	var res tg.MessagesMessagesSlice
@@ -657,11 +652,23 @@ func (a *archiveRPC) history(q tg.MessagesGetHistoryRequest) (bin.Encoder, error
 	}
 	res.Chats = entities.chats
 	res.Users = entities.users
+	if strings.HasPrefix(key, "c") {
+		return &tg.MessagesChannelMessages{
+			Pts:      1,
+			Count:    res.Count,
+			Messages: res.Messages,
+			Chats:    res.Chats,
+			Users:    res.Users,
+		}, nil
+	}
 	return &res, nil
 }
 
 func (a *archiveRPC) wireMessage(key string, m Message, raw []byte) tg.MessageClass {
 	out := &tg.Message{ID: m.ID, Date: m.Date, PeerID: wirePeer(key), FromID: wirePeer(m.Sender), Out: m.Out, Message: m.Text, GroupedID: number(m.Album), EditDate: m.Edited}
+	if uid := localBotKey(key); uid != 0 {
+		out.ReplyMarkup = botWelcomeMarkup(uid, m.ID)
+	}
 	if m.Reply > 0 {
 		out.ReplyTo = &tg.MessageReplyHeader{ReplyToMsgID: m.Reply, ForumTopic: m.Topic != 0, ReplyToTopID: m.Topic}
 	}
@@ -695,7 +702,11 @@ func (a *archiveRPC) wireMessage(key string, m Message, raw []byte) tg.MessageCl
 				out.EditHide = original.EditHide
 				out.Post = original.Post
 				out.PostAuthor = original.PostAuthor
-				out.Reactions = original.Reactions
+				if _, ok := reactionCache.get("available"); ok {
+					if rep, ok := original.GetReactions(); ok {
+						out.SetReactions(rep)
+					}
+				}
 				if rep, ok := original.GetReplies(); ok {
 					out.SetReplies(rep)
 				}
@@ -716,7 +727,13 @@ func (a *archiveRPC) wireMessage(key string, m Message, raw []byte) tg.MessageCl
 					*tg.MessageActionGiveawayResults, *tg.MessageActionRequestedPeer, *tg.MessageActionConferenceCall,
 					*tg.MessageActionTodoCompletions, *tg.MessageActionTodoAppendTasks,
 					*tg.MessageActionChatJoinedByRequest, *tg.MessageActionChannelCreate, *tg.MessageActionChatDeletePhoto, *tg.MessageActionTopicEdit, *tg.MessageActionSetMessagesTTL, *tg.MessageActionPhoneCall, *tg.MessageActionCustomAction, *tg.MessageActionChatJoinedByLink, *tg.MessageActionChatAddUser, *tg.MessageActionChatDeleteUser, *tg.MessageActionChatEditTitle, *tg.MessageActionPinMessage, *tg.MessageActionChatCreate, *tg.MessageActionTopicCreate:
-					return &tg.MessageService{ID: m.ID, Date: m.Date, PeerID: out.PeerID, FromID: out.FromID, Out: m.Out, ReplyTo: out.ReplyTo, Action: original.Action}
+					svc := &tg.MessageService{ID: m.ID, Date: m.Date, PeerID: out.PeerID, FromID: out.FromID, Out: m.Out, ReplyTo: out.ReplyTo, Action: original.Action}
+					if _, ok := reactionCache.get("available"); ok {
+						if rep, ok := original.GetReactions(); ok {
+							svc.SetReactions(rep)
+						}
+					}
+					return svc
 				}
 			}
 		}
@@ -782,10 +799,24 @@ func (a *archiveRPC) wireMessage(key string, m Message, raw []byte) tg.MessageCl
 	if media := local.rebuild(originalMedia); media != nil {
 		out.Media = media
 	} else if doc != nil {
-		out.Media = &tg.MessageMediaDocument{Document: doc, Spoiler: m.Spoiler}
-		if pic != nil {
-			out.Media.(*tg.MessageMediaDocument).VideoCover = pic
+		var docKind string
+		for _, asset := range m.Assets {
+			if strings.HasPrefix(asset.Key, "d") {
+				docKind = asset.Kind
+			}
 		}
+		md := &tg.MessageMediaDocument{
+			Document: doc,
+			Spoiler:  m.Spoiler,
+			Voice:    docKind == "Voice",
+			Round:    docKind == "Video messages",
+			Video:    docKind == "Videos",
+		}
+		if pic != nil {
+			md.VideoCover = pic
+		}
+		md.SetFlags()
+		out.Media = md
 	} else if pic != nil {
 		out.Media = &tg.MessageMediaPhoto{Photo: pic, Spoiler: m.Spoiler}
 	} else if out.Media == nil && len(m.Assets) > 0 && m.Assets[0].Kind != "Emoji" {
@@ -829,6 +860,13 @@ func (a *archiveRPC) file(q tg.UploadGetFileRequest) (bin.Encoder, error) {
 			}
 			return &tg.UploadFile{Type: ft, Bytes: img[q.Offset:end]}, nil
 		}
+		if img, ft := debugDocumentBytes(loc.ID, loc.ThumbSize); len(img) > 0 {
+			end := min(len(img), int(q.Offset)+q.Limit)
+			if int(q.Offset) >= len(img) {
+				return &tg.UploadFile{Type: ft}, nil
+			}
+			return &tg.UploadFile{Type: ft, Bytes: img[q.Offset:end]}, nil
+		}
 		if loc.ThumbSize == "" || loc.ThumbSize == "m" {
 			key = fmt.Sprint("d", loc.ID)
 		}
@@ -840,6 +878,13 @@ func (a *archiveRPC) file(q tg.UploadGetFileRequest) (bin.Encoder, error) {
 			}
 			return &tg.UploadFile{Type: &tg.StorageFilePng{}, Bytes: img[q.Offset:end]}, nil
 		}
+		if img, ft := debugPhotoBytes(loc.ID); len(img) > 0 {
+			end := min(len(img), int(q.Offset)+q.Limit)
+			if int(q.Offset) >= len(img) {
+				return &tg.UploadFile{Type: ft}, nil
+			}
+			return &tg.UploadFile{Type: ft, Bytes: img[q.Offset:end]}, nil
+		}
 		key = fmt.Sprint("p", loc.ID, "_", loc.ThumbSize)
 	}
 	if hash == "" && key != "" {
@@ -849,8 +894,8 @@ func (a *archiveRPC) file(q tg.UploadGetFileRequest) (bin.Encoder, error) {
 		}
 		a.cache.mu.RUnlock()
 		if hash == "" {
-			if a.archive.QueryRow(`select hash from files f where f.key=? and hash is not null and exists(
- select 1 from refs r join chats c on c.id=r.chat join messages m on m.chat=r.chat and m.id=r.id where c.archived=1 and r.key=f.key and (exists(select 1 from json_each(m.body,'$.Assets') where json_extract(value,'$.Key')=r.key) or exists(select 1 from json_each(m.body,'$.Entities') where json_extract(value,'$.emoji')=r.key)))`, key).Scan(&hash) == nil && len(hash) == 64 {
+			if a.archive.QueryRow(`select hash from files f where f.key=? and hash is not null and (f.kind='Reactions' or exists(
+ select 1 from refs r join chats c on c.id=r.chat join messages m on m.chat=r.chat and m.id=r.id where c.archived=1 and r.key=f.key and (exists(select 1 from json_each(m.body,'$.Assets') where json_extract(value,'$.Key')=r.key) or exists(select 1 from json_each(m.body,'$.Entities') where json_extract(value,'$.emoji')=r.key))))`, key).Scan(&hash) == nil && len(hash) == 64 {
 				a.cache.mu.Lock()
 				a.cache.resetIfExpired()
 				a.cache.files[key] = hash
@@ -891,15 +936,27 @@ func (a *archiveRPC) file(q tg.UploadGetFileRequest) (bin.Encoder, error) {
 		}
 	}
 	if len(hash) != 64 {
-		if loc, ok := q.Location.(*tg.InputDocumentFileLocation); ok && loc.ThumbSize == "" {
-			if f, err := os.Open(themeFilePath(loc.ID)); err == nil {
-				defer f.Close()
-				data := make([]byte, q.Limit)
-				n, err := f.ReadAt(data, q.Offset)
-				if err != nil && err != io.EOF {
-					return nil, err
+		if loc, ok := q.Location.(*tg.InputDocumentFileLocation); ok {
+			if loc.ThumbSize == "" {
+				for _, p := range []string{themeFilePath(loc.ID), reactionFilePath(loc.ID)} {
+					if f, err := os.Open(p); err == nil {
+						defer f.Close()
+						data := make([]byte, q.Limit)
+						n, err := f.ReadAt(data, q.Offset)
+						if err != nil && err != io.EOF {
+							return nil, err
+						}
+						return &tg.UploadFile{Type: &tg.StorageFileUnknown{}, Bytes: data[:n]}, nil
+					}
 				}
-				return &tg.UploadFile{Type: &tg.StorageFileUnknown{}, Bytes: data[:n]}, nil
+			} else if loc.ThumbSize == "m" {
+				if staticID, ok := reactionStaticForCenter(loc.ID); ok {
+					return a.file(tg.UploadGetFileRequest{
+						Location: &tg.InputDocumentFileLocation{ID: staticID},
+						Offset:   q.Offset,
+						Limit:    q.Limit,
+					})
+				}
 			}
 		}
 		return nil, tgerr.New(400, "FILE_ID_INVALID")
@@ -908,12 +965,36 @@ func (a *archiveRPC) file(q tg.UploadGetFileRequest) (bin.Encoder, error) {
 		return nil, tgerr.New(400, "FILE_ID_INVALID")
 	}
 	if loc, ok := q.Location.(*tg.InputDocumentFileLocation); ok && loc.ThumbSize == "m" {
+		objPath := filepath.Join(a.media, "objects", hash[:2], hash)
+		if sniffStickerMime(objPath) == "video/webm" {
+			if thumb := videoEmojiThumb(a.media, hash); len(thumb) > 0 {
+				end := min(len(thumb), int(q.Offset)+q.Limit)
+				if int(q.Offset) >= len(thumb) {
+					return &tg.UploadFile{Type: &tg.StorageFileWebp{}}, nil
+				}
+				return &tg.UploadFile{Type: &tg.StorageFileWebp{}, Bytes: thumb[q.Offset:end]}, nil
+			}
+		}
+		if thumb := videoDocThumb(a.media, hash); len(thumb) > 0 {
+			end := min(len(thumb), int(q.Offset)+q.Limit)
+			if int(q.Offset) >= len(thumb) {
+				return &tg.UploadFile{Type: &tg.StorageFileJpeg{}}, nil
+			}
+			return &tg.UploadFile{Type: &tg.StorageFileJpeg{}, Bytes: thumb[q.Offset:end]}, nil
+		}
 		if thumb := videoEmojiThumb(a.media, hash); len(thumb) > 0 {
 			end := min(len(thumb), int(q.Offset)+q.Limit)
 			if int(q.Offset) >= len(thumb) {
 				return &tg.UploadFile{Type: &tg.StorageFileWebp{}}, nil
 			}
 			return &tg.UploadFile{Type: &tg.StorageFileWebp{}, Bytes: thumb[q.Offset:end]}, nil
+		}
+		if staticID, ok := reactionStaticForCenter(loc.ID); ok {
+			return a.file(tg.UploadGetFileRequest{
+				Location: &tg.InputDocumentFileLocation{ID: staticID},
+				Offset:   q.Offset,
+				Limit:    q.Limit,
+			})
 		}
 		return nil, tgerr.New(400, "FILE_ID_INVALID")
 	}

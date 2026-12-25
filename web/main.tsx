@@ -1,7 +1,17 @@
+import { PageSlider } from "./pageSlider";
 import { StoryArchivePanel } from "./stories";
 import { SettingsApp } from "./settings";
-import { profile, base, api, warn, color, type Status } from "./api";
 import {
+  profile,
+  base,
+  api,
+  miniAppAuthHeaders,
+  warn,
+  color,
+  type Status,
+} from "./api";
+import {
+  TelegramHost,
   telegramClose,
   useTelegramBackButton,
   useTelegramWebAppTheme,
@@ -9,25 +19,25 @@ import {
 import { Loading } from "./loading";
 import { useDialogs, DialogList, LiveChat } from "./dialogs";
 import { Telegram, Backups, Cooldown } from "./backup";
-import { Wallpaper, readWallpaper } from "./wallpaper";
+
 import "./global.css";
 import React, { useState, useEffect, useCallback } from "react";
 import { createRoot } from "react-dom/client";
-import {
-  Archive,
-  Search,
-  ArrowRight,
-  LockKeyhole,
-  CloudDownload,
-  Plus,
-  ChevronRight,
-  User,
-  History,
-} from "lucide-react";
+import { ArrowRight } from "lucide-react";
+import { Icon, Sticker } from "./telegramUI";
 import styles from "./style.module.css";
 
 type Account = { id: string; label: string; display: string; owner?: string };
 type View = "accounts" | "addAccount" | "auth" | "chats" | "backup";
+
+const pageDepth = {
+  accounts: 0,
+  addAccount: 1,
+  auth: 1,
+  chats: 2,
+  preview: 3,
+  backup: 4,
+};
 
 const accountLabel = (a: Account) =>
   a.label || a.display || (a.id === "main" ? "Main account" : "New account");
@@ -40,38 +50,30 @@ function switchProfile(id: string, step: "chats" | "auth") {
 
 function AuthRequired() {
   useTelegramBackButton(telegramClose);
-  const [wallpaper] = useState(readWallpaper);
   return (
-    <>
-      <Wallpaper value={wallpaper} />
-      <div className="importerShell">
-        <div className="importerPanel">
-          <div className="importerScroll accountPage">
-            <div style={{ display: "flex", flexDirection: "column", gap: 12, paddingTop: 24 }}>
-              <LockKeyhole size={28} style={{ color: "var(--blue)" }} />
-              <p style={{ margin: 0, color: "var(--ink)", fontSize: "0.95rem", lineHeight: 1.5 }}>
-                Your session has expired or HTTP Basic Auth credentials changed.
-              </p>
-              <p style={{ margin: 0, color: "var(--dim)", fontSize: "0.875rem", lineHeight: 1.5 }}>
-                Close and reopen this Mini App from Telegram to refresh authorization. If you opened it directly in a browser, reload the page.
-              </p>
-            </div>
-            <div className="accountActions" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-              <button type="button" className="primary" onClick={telegramClose}>
-                Close
-              </button>
-              <button
-                type="button"
-                onClick={() => location.reload()}
-                style={{ minHeight: 44, border: "1px solid var(--edge)", borderRadius: 10 }}
-              >
-                Reload
-              </button>
-            </div>
-          </div>
+    <div className="importerShell">
+      <div className="importerPanel">
+        <div className="importerScroll">
+          <article className="card">
+            <Icon name="lock" size={48} />
+            <p>
+              Your session has expired or HTTP Basic Auth credentials changed.
+            </p>
+            <p>
+              Close and reopen this Mini App from Telegram to refresh
+              authorization. If you opened it directly in a browser, reload the
+              page.
+            </p>
+            <button type="button" className="primary" onClick={telegramClose}>
+              Close
+            </button>
+            <button type="button" onClick={() => location.reload()}>
+              Reload
+            </button>
+          </article>
         </div>
       </div>
-    </>
+    </div>
   );
 }
 
@@ -79,13 +81,8 @@ function App() {
   const [s, status] = useState<Status>(),
     [accounts, setAccounts] = useState<Account[]>(),
     [authRequired, setAuthRequired] = useState(false),
-    [notice, notify] = useState(""),
-    [theme] = useState(localStorage.theme || "System");
-  useTelegramWebAppTheme();
-  useEffect(() => {
-    document.documentElement.dataset.theme = theme;
-    localStorage.theme = theme;
-  }, [theme]);
+    [notice, notify] = useState("");
+  const host = useTelegramWebAppTheme();
   useEffect(() => {
     const alert = (e: Event) => notify((e as CustomEvent).detail),
       out = () => {
@@ -113,7 +110,8 @@ function App() {
   );
   useEffect(() => {
     if (authRequired) return;
-    let events: EventSource | undefined,
+    let timer: number | undefined,
+      events: EventSource | undefined,
       dead = false;
     const load = () =>
       api<Status>("status").then((x) => {
@@ -122,6 +120,16 @@ function App() {
     Promise.all([load(), loadAccounts()])
       .then(() => {
         if (dead) return;
+        // EventSource cannot include the Mini App header. Match the server's
+        // two-second update interval when the iframe relies on that header.
+        if (miniAppAuthHeaders()["X-Archive-MAuth"]) {
+          const poll = async () => {
+            await load().catch(() => {});
+            if (!dead) timer = window.setTimeout(poll, 2000);
+          };
+          timer = window.setTimeout(poll, 2000);
+          return;
+        }
         events = new EventSource(base + "events");
         events.onmessage = (e) => {
           if (!dead)
@@ -138,52 +146,54 @@ function App() {
       });
     return () => {
       dead = true;
+      clearTimeout(timer);
       events?.close();
     };
   }, [authRequired, loadAccounts]);
   return (
-    <main className={styles.app}>
-      {(!s || !accounts) && !authRequired && <Wallpaper value="Auto" />}
-      {authRequired ? (
-        <AuthRequired />
-      ) : s && accounts ? (
-        new URLSearchParams(location.search).get("app") === "settings" ? (
-          <SettingsApp />
+    <TelegramHost.Provider value={host}>
+      <main className={styles.app}>
+        {authRequired ? (
+          <AuthRequired />
+        ) : s && accounts ? (
+          new URLSearchParams(location.search).get("app") === "settings" ? (
+            <SettingsApp />
+          ) : (
+            <Importer
+              s={s}
+              accounts={accounts}
+              reloadAccounts={loadAccounts}
+              mode={
+                new URLSearchParams(location.search).get("app") === "stories"
+                  ? "stories"
+                  : "chats"
+              }
+            />
+          )
         ) : (
-          <Importer
-            s={s}
-            accounts={accounts}
-            reloadAccounts={loadAccounts}
-            mode={
-              new URLSearchParams(location.search).get("app") === "stories"
-                ? "stories"
-                : "chats"
-            }
-          />
-        )
-      ) : (
-        <div className="day">
-          <Loading>Opening archive…</Loading>
-          {profile !== "main" && (
-            <button
-              style={{ color: "inherit" }}
-              onClick={() => {
-                sessionStorage.removeItem("profile");
-                sessionStorage.removeItem("autoStep");
-                location.reload();
-              }}
-            >
-              Return to main account
-            </button>
-          )}
-        </div>
-      )}
-      {notice && (
-        <button className="toast" onClick={() => notify("")}>
-          {notice}
-        </button>
-      )}
-    </main>
+          <div className="opening">
+            <Loading>Opening archive…</Loading>
+            {profile !== "main" && (
+              <button
+                style={{ color: "inherit" }}
+                onClick={() => {
+                  sessionStorage.removeItem("profile");
+                  sessionStorage.removeItem("autoStep");
+                  location.reload();
+                }}
+              >
+                Return to main account
+              </button>
+            )}
+          </div>
+        )}
+        {notice && (
+          <button className="toast" onClick={() => notify("")}>
+            {notice}
+          </button>
+        )}
+      </main>
+    </TelegramHost.Provider>
   );
 }
 
@@ -209,9 +219,7 @@ function Importer({
     return hasAuthorized ? "accounts" : "auth";
   });
   const [q, setQ] = useState("");
-  const [wallpaper] = useState(readWallpaper);
   const dialogs = useDialogs(s, !isStories && view === "chats");
-  const activeAccount = accounts.find((a) => a.id === profile);
   const activeJob =
     s.job[0] && !["Completed", "Cancelled"].includes(s.job[0].state)
       ? s.job[0]
@@ -245,6 +253,8 @@ function Importer({
         return;
       }
       setQ("");
+      dialogs.setFilter("All chats");
+      dialogs.listTop.current = 0;
       dialogs.choose([]);
       dialogs.select("");
       void reloadAccounts();
@@ -263,24 +273,24 @@ function Importer({
   }, [view, isStories, dialogs, reloadAccounts, canGoBackFromAuth]);
 
   useTelegramBackButton(handleBack);
+  const page =
+    view === "chats" && !isStories && dialogs.current ? "preview" : view;
 
   return (
-    <>
-      <Wallpaper value={wallpaper} />
-      <div className="importerShell">
-        <div className="importerPanel">
-          {s.wait > 0 && <Cooldown until={s.wait} />}
+    <div className="importerShell">
+      <div className="importerPanel">
+        {s.wait > 0 && <Cooldown until={s.wait} />}
+        <PageSlider name={page} depth={pageDepth[page]}>
           {view === "accounts" && (
             <AccountsView
               accounts={accounts}
               online={online}
-              title={isStories ? "Story Archive" : "Chat Archive"}
               subtitle={
                 isStories
                   ? "Select a Telegram account to archive stories."
                   : "Select a Telegram account to archive chats."
               }
-              icon={isStories ? <History /> : <Archive />}
+              stories={isStories}
               onSelect={(a) => {
                 if (a.id === profile) {
                   setQ("");
@@ -292,9 +302,7 @@ function Importer({
               onAdd={() => setView("addAccount")}
             />
           )}
-          {view === "addAccount" && (
-            <AddAccountView />
-          )}
+          {view === "addAccount" && <AddAccountView />}
           {view === "auth" && (
             <div className="importerScroll">
               <Telegram s={s} />
@@ -316,12 +324,22 @@ function Importer({
               <>
                 <div className="importerSearchRow">
                   <div className="search importerSearch">
-                    <Search size={19} />
+                    <Icon name="search" />
                     <input
+                      aria-label="Search Telegram"
                       placeholder="Search Telegram"
                       value={q}
                       onChange={(e) => setQ(e.target.value)}
                     />
+                    {q && (
+                      <button
+                        className="appIconBtn"
+                        aria-label="Clear search"
+                        onClick={() => setQ("")}
+                      >
+                        <Icon name="close" size={20} />
+                      </button>
+                    )}
                   </div>
                   {activeJob && (
                     <button
@@ -331,7 +349,7 @@ function Importer({
                       aria-label="Current backup"
                       onClick={() => setView("backup")}
                     >
-                      <CloudDownload size={20} />
+                      <Icon name="clouddownload" />
                     </button>
                   )}
                 </div>
@@ -348,30 +366,34 @@ function Importer({
               <Backups s={s} start={start} focus />
             </div>
           )}
-        </div>
+        </PageSlider>
       </div>
-    </>
+    </div>
   );
 }
 
 function AccountsView({
   accounts,
   online,
-  subtitle = "Select a Telegram account to archive chats.",
+  subtitle,
+  stories,
   onSelect,
   onAdd,
 }: {
   accounts: Account[];
   online: boolean;
-  title?: string;
-  subtitle?: string;
-  icon?: React.ReactNode;
+  subtitle: string;
+  stories: boolean;
   onSelect: (a: Account) => void;
   onAdd: () => void;
 }) {
   return (
     <div className="importerScroll accountPage">
-      <p className="accountSubtitle">{subtitle}</p>
+      <div className="accountIntro">
+        <Sticker name={stories ? "UtyanStories" : "Folders_1"} />
+        <h2>{stories ? "Story Archive" : "Chat Archive"}</h2>
+        <p>{subtitle}</p>
+      </div>
       <div className="accountList">
         {accounts.map((a) => {
           const name = accountLabel(a);
@@ -385,9 +407,15 @@ function AccountsView({
             >
               <span
                 className="avatar accountIcon"
-                style={{ backgroundColor: color(a.id) }}
+                style={{ backgroundColor: color(a.id + name) }}
               >
-                {name ? name.slice(0, 1).toUpperCase() : <User size={22} />}
+                {name
+                  .trim()
+                  .split(/\s+/)
+                  .slice(0, 2)
+                  .map((part) => Array.from(part)[0])
+                  .join("")
+                  .toUpperCase()}
               </span>
               <span className="clip flex">
                 <b>{name}</b>
@@ -399,14 +427,12 @@ function AccountsView({
                       : "Not connected"}
                 </small>
               </span>
-              <ChevronRight size={20} className="accountChevron" />
+              <Icon name="next" size={20} />
             </button>
           );
         })}
-      </div>
-      <div className="accountActions">
-        <button type="button" className="primary" onClick={onAdd}>
-          <Plus size={18} />
+        <button type="button" className="addAccount" onClick={onAdd}>
+          <Icon name="adduser" />
           Add account
         </button>
       </div>
@@ -418,43 +444,44 @@ function AddAccountView() {
   const [busy, wait] = useState(false),
     [error, fail] = useState("");
   return (
-      <div className="importerScroll">
-        <article className="card">
-          <form
-            className="credentials"
-            onSubmit={async (e) => {
-              e.preventDefault();
-              wait(true);
-              fail("");
-              try {
-                const value = new FormData(e.currentTarget).get("name");
-                const result = await api<{ id: string }>("accounts", { value });
-                switchProfile(result.id, "auth");
-              } catch (err) {
-                fail(String(err));
-              } finally {
-                wait(false);
-              }
-            }}
-          >
-            <label>
-              Local account name
-              <input
-                maxLength={80}
-                name="name"
-                placeholder="Personal, Work…"
-                autoFocus
-              />
-            </label>
-            <p>Each account has its own chats, files and Telegram session.</p>
-            {error && <p className="error">{error}</p>}
-            <button disabled={busy} className="primary">
-              {busy ? "Creating…" : "Continue to Telegram"}
-              <ArrowRight size={19} />
-            </button>
-          </form>
-        </article>
-      </div>
+    <div className="importerScroll">
+      <article className="card">
+        <h2>Add account</h2>
+        <form
+          className="credentials"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            wait(true);
+            fail("");
+            try {
+              const value = new FormData(e.currentTarget).get("name");
+              const result = await api<{ id: string }>("accounts", { value });
+              switchProfile(result.id, "auth");
+            } catch (err) {
+              fail(String(err));
+            } finally {
+              wait(false);
+            }
+          }}
+        >
+          <label>
+            <span>Local account name</span>
+            <input
+              maxLength={80}
+              name="name"
+              placeholder="Personal, Work…"
+              autoFocus
+            />
+          </label>
+          <p>Each account has its own chats, files and Telegram session.</p>
+          {error && <p className="error">{error}</p>}
+          <button disabled={busy} className="primary">
+            {busy ? "Creating…" : "Continue to Telegram"}
+            <ArrowRight size={19} />
+          </button>
+        </form>
+      </article>
+    </div>
   );
 }
 

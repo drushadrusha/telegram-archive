@@ -56,7 +56,7 @@ func TestExcludedFilesAfterRestart(t *testing.T) {
 	}))
 	check(downloadAll(ctx, nil, tc, 1))
 	check(verify(ctx, tc, 1))
-	if val("select state from jobs") != "Completed" || val("select count(*) from refs") != "1" || val("select text from messages") != "caption" {
+	if val("select state from jobs") != "Completed" || val("select count(*) from refs") != "1" || val("select text from messages where chat='u1' and id=1") != "caption" {
 		t.Fatal("excluding a file must preserve the message and reference")
 	}
 	page := present(historyPage("u1", 2, false), "body")

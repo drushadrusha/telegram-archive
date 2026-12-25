@@ -2,147 +2,90 @@
   height: 100%;
   display: flex;
   flex-direction: column;
-  background: var(--hover);
+  background: var(--secondary);
   color: var(--ink);
 }
-
 .scroll {
+  background: var(--secondary);
   flex: 1;
   overflow-y: auto;
-  padding: 14px 12px 28px;
+  padding: 16px 16px 28px;
+  overflow-wrap: anywhere;
 }
-
-/* Native Telegram grouped menu card */
-.menuCard {
+.menuCard,
+.section,
+.errorCard {
   background: var(--panel);
-  border-radius: 14px;
-  overflow: hidden;
-  display: flex;
-  flex-direction: column;
+  border: 0;
+  border-radius: 24px;
+  box-shadow: var(--section-shadow);
+  padding: 8px;
 }
-
 .menuRow {
-  position: relative;
   display: flex;
   align-items: center;
   gap: 14px;
   width: 100%;
   min-height: 3.375rem;
-  padding: 6px 16px;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
+  padding: 6px 10px;
   color: var(--ink);
   text-align: left;
-  font-weight: 500;
-  font-size: 0.96rem;
-  transition: background-color 0.15s ease;
+  font-weight: 400;
 }
-
-.menuRow:hover {
-  background: color-mix(in srgb, var(--ink) 5%, transparent);
+.menuRow svg {
+  color: var(--dim);
 }
-
-.menuRow + .menuRow::before {
-  content: "";
-  position: absolute;
-  top: 0;
-  left: 56px;
-  right: 0;
-  height: 1px;
-  background: var(--edge);
-}
-
-.iconBadge {
-  width: 28px;
-  height: 28px;
-  border-radius: 7px;
-  display: grid;
-  place-items: center;
-  color: #ffffff;
-  flex-shrink: 0;
-}
-
-.iconRed {
-  background: #ff453a;
-}
-
-.iconPurple {
-  background: #8774e1;
-}
-
-.iconBlue {
-  background: #2990ff;
-}
-
-.iconGray {
-  background: #7c8b99;
-}
-
 .menuLabel {
   flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
-
 .menuValue {
-  font-size: 0.88rem;
-  font-weight: 400;
-  color: var(--dim);
-  white-space: nowrap;
+  font-size: 14px;
+  color: var(--subtitle);
 }
-
-.menuChevron {
-  color: var(--dim);
-  opacity: 0.65;
-  flex-shrink: 0;
+@media (max-width: 360px) {
+  .scroll {
+    padding: 12px;
+  }
+  .menuRow {
+    gap: 8px;
+    padding-inline: 6px;
+  }
 }
-
-/* Sub-view grouped card */
-.form {
+.form,
+.section,
+.field {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 16px;
 }
-
 .section {
-  background: var(--panel);
-  border-radius: 14px;
-  padding: 14px 16px;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
+  padding: 18px 16px;
 }
-
 .sectionHead {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
 }
-
 .sectionTitle {
   margin: 0;
   display: inline-flex;
   align-items: center;
-  gap: 10px;
-  font-size: 0.96rem;
-  font-weight: 600;
-  color: var(--ink);
-}
-
-.field {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-}
-
-.fieldLabel {
-  font-size: 0.82rem;
+  gap: 12px;
+  font-size: 16px;
   font-weight: 500;
-  color: var(--dim);
+  color: var(--section-title);
+}
+.field {
+  gap: 8px;
+}
+.fieldLabel {
+  font-size: 14px;
+  color: var(--subtitle);
+}
+.field:focus-within .fieldLabel {
+  color: var(--blue);
 }
 
 .inputRow {
@@ -159,13 +102,6 @@
 
 .input {
   margin: 0;
-  padding: 10px 12px;
-  min-height: 44px;
-  font-size: 0.95rem;
-  border-radius: 10px;
-  background: var(--hover);
-  border: 1px solid var(--edge);
-  color: var(--ink);
 }
 
 .inputWithToggle {
@@ -191,8 +127,8 @@
 
 .hint {
   margin: 0;
-  padding: 0 4px;
-  font-size: 0.8rem;
+  padding: 0;
+  font-size: 14px;
   line-height: 1.4;
   color: var(--dim);
 }
@@ -205,7 +141,7 @@
   min-height: 44px;
   cursor: pointer;
   color: var(--ink);
-  font-size: 0.95rem;
+  font-size: 16px;
 }
 
 .switchRowDisabled {
@@ -226,7 +162,9 @@
   border: 2px solid var(--dim);
   position: relative;
   cursor: pointer;
-  transition: border-color 0.1s ease, background-color 0.1s ease;
+  transition:
+    border-color 0.1s ease,
+    background-color 0.1s ease;
 }
 
 .checkbox::after {
@@ -239,7 +177,9 @@
   border-radius: 50%;
   background: var(--dim);
   transform: scale(0.75);
-  transition: background-color 0.1s ease, transform 0.1s ease;
+  transition:
+    background-color 0.1s ease,
+    transform 0.1s ease;
 }
 
 .checkbox:checked {
@@ -248,7 +188,7 @@
 }
 
 .checkbox:checked::after {
-  background: var(--panel);
+  background: var(--btn-text);
   transform: translateX(18px) scale(1);
 }
 
@@ -257,36 +197,29 @@
   opacity: 0.55;
 }
 
-.secondary {
-  min-height: 44px;
-  padding: 0 14px;
-  border-radius: 10px;
-  border: 1px solid var(--edge);
-  background: transparent;
-  color: var(--blue);
-  font-size: 0.9rem;
-  font-weight: 500;
-  white-space: nowrap;
-}
-
-.secondary:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--ink) 6%, transparent);
-}
-
+.secondary,
 .dangerBtn {
   min-height: 44px;
   padding: 0 12px;
-  border-radius: 10px;
-  border: 1px solid var(--edge);
-  background: transparent;
-  color: var(--danger);
-  font-size: 0.85rem;
-  font-weight: 500;
-  white-space: nowrap;
+  font-size: 15px;
 }
-
-.dangerBtn:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--ink) 6%, transparent);
+.secondary {
+  color: var(--blue);
+}
+.dangerBtn {
+  color: var(--danger);
+}
+.inputRow > button {
+  flex-shrink: 0;
+}
+.inputRow .secondary {
+  background: color-mix(in srgb, var(--blue) 10%, transparent);
+}
+.inputRow .secondary:enabled:hover {
+  background: color-mix(in srgb, var(--blue) 17%, transparent);
+}
+.switchRow + .hint {
+  margin-top: -12px;
 }
 
 .actionRow {
@@ -392,14 +325,83 @@
   min-height: 44px;
 }
 
+.radioList {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.radioRow {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-height: 48px;
+  padding: 8px 4px;
+  border-radius: 12px;
+  cursor: pointer;
+}
+
+.radioRow:hover {
+  background: color-mix(in srgb, var(--ink) 5%, transparent);
+}
+
+.radioInput {
+  appearance: none;
+  -webkit-appearance: none;
+  flex-shrink: 0;
+  box-sizing: border-box;
+  width: 20px;
+  height: 20px;
+  min-height: 0;
+  padding: 0;
+  margin: 0;
+  border-radius: 50%;
+  border: 2px solid var(--dim);
+  background: transparent;
+  position: relative;
+  cursor: pointer;
+  transition: border-color 0.12s ease;
+}
+
+.radioInput::after {
+  content: "";
+  position: absolute;
+  inset: 3px;
+  border-radius: 50%;
+  background: var(--btn-bg);
+  transform: scale(0);
+  transition: transform 0.12s ease;
+}
+
+.radioInput:checked {
+  border-color: var(--btn-bg);
+}
+
+.radioInput:checked::after {
+  transform: scale(1);
+}
+
+.radioInput:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+}
+
+.radioBody {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
 .providerName {
-  font-size: 0.95rem;
+  font-size: 16px;
   font-weight: 500;
   color: var(--ink);
 }
 
 .providerSub {
-  font-size: 0.8rem;
+  font-size: 14px;
   color: var(--dim);
 }
 
@@ -462,7 +464,6 @@
 
 .errorCard {
   background: var(--panel);
-  border-radius: 14px;
   padding: 18px 16px;
   display: flex;
   flex-direction: column;
@@ -478,17 +479,13 @@
   align-items: center;
   gap: 10px;
   padding: 12px;
-  background: var(--panel);
+  background: var(--bottom);
   border-top: 1px solid var(--edge);
 }
 
 .savePrimary {
   flex: 1;
-  min-height: 46px;
   margin-top: 0;
-  border-radius: 10px;
-  font-size: 0.95rem;
-  font-weight: 600;
 }
 
 .spinning {

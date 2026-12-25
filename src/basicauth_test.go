@@ -193,4 +193,92 @@ func TestBasicAuthAndMiniAppSSO(t *testing.T) {
 	if got := requestScheme(tlsReq); got != "https" {
 		t.Fatalf("expected https for TLS request even with spoofed X-Forwarded-Proto, got %q", got)
 	}
+
+	// 13. Static Web K ServiceWorker, manifest, and icon assets are served on GET/HEAD
+	// without Basic Auth, while source maps, non-icon images, nested paths, and non-GET
+	// requests remain protected.
+	for _, tc := range []struct {
+		method, path string
+	}{
+		{http.MethodGet, "/sw-RoLecLEB.js"},
+		{http.MethodHead, "/sw-RoLecLEB.js"},
+		{http.MethodGet, "/site.webmanifest"},
+		{http.MethodGet, "/site_apple.webmanifest"},
+		{http.MethodGet, "/browserconfig.xml"},
+		{http.MethodGet, "/favicon.ico"},
+		{http.MethodGet, "/apple-touch-icon.png"},
+		{http.MethodGet, "/apple-touch-icon-precomposed.png"},
+		{http.MethodGet, "/apple-touch-icon-180x180.png"},
+		{http.MethodGet, "/assets/img/apple-touch-icon.png"},
+		{http.MethodGet, "/assets/img/favicon-32x32.png"},
+		{http.MethodGet, "/assets/img/android-chrome-192x192.png"},
+		{http.MethodGet, "/assets/img/mstile-144x144.png"},
+		{http.MethodGet, "/assets/img/safari-pinned-tab.svg"},
+	} {
+		rec = httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(tc.method, tc.path, nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("expected 200 for %s %s, got %d", tc.method, tc.path, rec.Code)
+		}
+	}
+	for _, tc := range []struct {
+		method, path string
+	}{
+		{http.MethodGet, "/sw-RoLecLEB.js.map"},
+		{http.MethodGet, "/sub/sw-RoLecLEB.js"},
+		{http.MethodPost, "/sw-RoLecLEB.js"},
+		{http.MethodPost, "/favicon.ico"},
+		{http.MethodGet, "/assets/img/bg.jpeg"},
+		{http.MethodGet, "/assets/img/sub/favicon.ico"},
+		{http.MethodGet, "/assets/img/../index.html"},
+	} {
+		rec = httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(tc.method, tc.path, nil))
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("expected 401 for %s %s, got %d", tc.method, tc.path, rec.Code)
+		}
+	}
+
+	// 14. Successful Basic Auth mints an HttpOnly session cookie so Safari/iOS
+	// subresources and WebSocket upgrades (/apiws) succeed without re-prompting.
+	req = httptest.NewRequest(http.MethodGet, "/", nil)
+	req.RemoteAddr = "203.0.113.20:5555"
+	req.SetBasicAuth("envadmin", "envpass-1234")
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 for Basic Auth login, got %d", rec.Code)
+	}
+	basicCookies := rec.Result().Cookies()
+	if len(basicCookies) != 1 || basicCookies[0].Name != miniAppAuthCookie || !basicCookies[0].HttpOnly {
+		t.Fatalf("expected HttpOnly %s cookie after Basic Auth, got %#v", miniAppAuthCookie, basicCookies)
+	}
+	wsReq := httptest.NewRequest(http.MethodGet, "/apiws", nil)
+	wsReq.Header.Set("Upgrade", "websocket")
+	wsReq.AddCookie(basicCookies[0])
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, wsReq)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 for /apiws with Basic Auth session cookie, got %d", rec.Code)
+	}
+
+	// 15. Unauthenticated WebSocket upgrade returns 401 without WWW-Authenticate
+	// so Safari/iOS does not enter an infinite Basic Auth dialog loop on reconnect.
+	wsAnon := httptest.NewRequest(http.MethodGet, "/apiws", nil)
+	wsAnon.Header.Set("Upgrade", "websocket")
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, wsAnon)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 for unauthenticated /apiws upgrade, got %d", rec.Code)
+	}
+	if got := rec.Header().Get("WWW-Authenticate"); got != "" {
+		t.Fatalf("expected no WWW-Authenticate on WebSocket 401, got %q", got)
+	}
+
+	// 16. Comma-separated X-Forwarded-Proto resolves from the outermost hop.
+	xfpReq := httptest.NewRequest(http.MethodGet, "http://example.com/", nil)
+	xfpReq.Header.Set("X-Forwarded-Proto", "https, http")
+	if got := requestScheme(xfpReq); got != "https" {
+		t.Fatalf("expected https for X-Forwarded-Proto 'https, http', got %q", got)
+	}
 }

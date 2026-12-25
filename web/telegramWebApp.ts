@@ -1,22 +1,38 @@
-import { useEffect, useRef } from "react";
+import { DepartingPage } from "./pageSlider";
+import {
+  createContext,
+  useContext,
+  useState,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+} from "react";
 
-type TelegramThemeParams = {
-  bg_color?: string;
-  secondary_bg_color?: string;
-  section_bg_color?: string;
-  section_separator_color?: string;
-  text_color?: string;
-  hint_color?: string;
-  link_color?: string;
-  accent_text_color?: string;
-  button_color?: string;
-  button_text_color?: string;
-  destructive_text_color?: string;
-};
+const themeKeys = [
+  "bg_color",
+  "secondary_bg_color",
+  "section_bg_color",
+  "header_bg_color",
+  "bottom_bar_bg_color",
+  "section_separator_color",
+  "section_header_text_color",
+  "text_color",
+  "hint_color",
+  "subtitle_text_color",
+  "link_color",
+  "accent_text_color",
+  "button_color",
+  "button_text_color",
+  "destructive_text_color",
+] as const;
+type TelegramThemeParams = Partial<Record<(typeof themeKeys)[number], string>>;
+type Insets = Record<"top" | "right" | "bottom" | "left", number>;
 
 type TelegramWebAppObj = {
   colorScheme?: "light" | "dark";
   themeParams?: TelegramThemeParams;
+  safeAreaInset?: Insets;
+  contentSafeAreaInset?: Insets;
   ready?: () => void;
   expand?: () => void;
   close?: () => void;
@@ -57,6 +73,16 @@ function postWebViewEvent(eventType: string, eventData: unknown = {}) {
   }
 }
 
+function readWebViewEvent(e: MessageEvent) {
+  if (e.source !== window.parent) return;
+  try {
+    return typeof e.data === "string" ? JSON.parse(e.data) : e.data;
+  } catch {
+    // Ignore unrelated messages from the host.
+    return;
+  }
+}
+
 function parseHexLuminance(hex?: string): number | null {
   if (!hex) return null;
   const clean = hex.trim().replace(/^#/, "");
@@ -89,43 +115,38 @@ function applyThemeParams(
   scheme?: "light" | "dark",
 ) {
   const root = document.documentElement;
-  if (!params && !scheme) return;
-  const bg = params?.section_bg_color || params?.bg_color;
+  // Each theme is a complete snapshot. Drop optional colors from the old one.
+  for (const key of themeKeys) {
+    const name = "--tg-theme-" + key.replaceAll("_", "-");
+    const value = params?.[key];
+    if (typeof value === "string" && /^#[0-9a-f]{6}$/i.test(value)) {
+      root.style.setProperty(name, value);
+    } else {
+      root.style.removeProperty(name);
+    }
+  }
+  const bg =
+    root.style.getPropertyValue("--tg-theme-bg-color") ||
+    root.style.getPropertyValue("--tg-theme-section-bg-color");
   const lum = parseHexLuminance(bg);
-  const isDark = scheme === "dark" || (lum !== null && lum < 0.45);
-  root.dataset.theme = isDark ? "Dark" : "Light";
+  if (scheme) root.dataset.theme = scheme === "dark" ? "Dark" : "Light";
+  else if (lum !== null) root.dataset.theme = lum < 0.5 ? "Dark" : "Light";
+  else root.dataset.theme = localStorage.theme || "System";
+  document
+    .querySelector('meta[name="theme-color"]')
+    ?.setAttribute("content", getComputedStyle(root).backgroundColor);
+}
 
-  if (bg) root.style.setProperty("--panel", bg);
-  if (params?.secondary_bg_color) {
-    root.style.setProperty("--hover", params.secondary_bg_color);
-  }
-  if (params?.text_color) root.style.setProperty("--ink", params.text_color);
-  if (params?.hint_color) root.style.setProperty("--dim", params.hint_color);
-
-  const accent = params?.accent_text_color || params?.link_color || params?.button_color;
-  if (accent) root.style.setProperty("--blue", accent);
-
-  const btnBg = params?.button_color || accent;
-  if (btnBg) {
-    root.style.setProperty("--btn-bg", btnBg);
-    root.style.setProperty(
-      "--blue-hover",
-      `color-mix(in srgb, ${btnBg} 88%, black)`,
-    );
-  }
-  if (params?.button_text_color) {
-    root.style.setProperty("--btn-text", params.button_text_color);
-  }
-  if (params?.destructive_text_color) {
-    root.style.setProperty("--danger", params.destructive_text_color);
-  }
-  if (params?.section_separator_color) {
-    root.style.setProperty("--edge", params.section_separator_color);
-  } else {
-    root.style.setProperty(
-      "--edge",
-      isDark ? "rgba(255, 255, 255, 0.08)" : "rgba(0, 0, 0, 0.08)",
-    );
+function applyInsets(area: "safe" | "content-safe", insets?: Insets) {
+  if (!insets) return;
+  for (const edge of ["top", "right", "bottom", "left"] as const) {
+    const px = insets[edge];
+    if (Number.isFinite(px) && px >= 0) {
+      document.documentElement.style.setProperty(
+        `--tg-${area}-area-inset-${edge}`,
+        px + "px",
+      );
+    }
   }
 }
 
@@ -172,8 +193,7 @@ function syncBackButton() {
   if (wa?.BackButton) {
     if (show) wa.BackButton.show?.();
     else wa.BackButton.hide?.();
-  }
-  postWebViewEvent("web_app_setup_back_button", { is_visible: show });
+  } else postWebViewEvent("web_app_setup_back_button", { is_visible: show });
 }
 
 function handleBackPressed() {
@@ -185,64 +205,72 @@ function ensureBackListener() {
   if (backListenerInstalled) return;
   backListenerInstalled = true;
   const wa = window.Telegram?.WebApp;
-  wa?.BackButton?.onClick?.(handleBackPressed);
+  if (wa?.BackButton?.onClick) {
+    wa.BackButton.onClick(handleBackPressed);
+    return;
+  }
   window.addEventListener("message", (e: MessageEvent) => {
-    let data = e.data;
-    if (typeof data === "string") {
-      try {
-        data = JSON.parse(data);
-      } catch {
-        return;
-      }
-    }
+    const data = readWebViewEvent(e);
     if (data?.eventType === "back_button_pressed") {
       handleBackPressed();
     }
   });
 }
 
+// A theme response confirms the Web K bridge. Keep local controls in a
+// standalone browser or an iframe without Telegram's button bar.
+export const TelegramHost = createContext<TelegramThemeParams | null>(null);
+
 export function useTelegramWebAppTheme() {
-  useEffect(() => {
+  const [host, setHost] = useState<TelegramThemeParams | null>(null);
+  useLayoutEffect(() => {
     const wa = window.Telegram?.WebApp;
-    wa?.ready?.();
-    wa?.expand?.();
-    postWebViewEvent("web_app_ready");
-    postWebViewEvent("web_app_expand");
-    postWebViewEvent("web_app_request_theme");
-
-    const hashParams = readHashThemeParams();
-    if (wa?.themeParams || wa?.colorScheme) {
-      applyThemeParams(wa.themeParams, wa.colorScheme);
-    } else if (hashParams) {
-      applyThemeParams(hashParams);
-    }
-
     const onTheme = () => applyThemeParams(wa?.themeParams, wa?.colorScheme);
+    const onSafeArea = () => applyInsets("safe", wa?.safeAreaInset);
+    const onContentArea = () =>
+      applyInsets("content-safe", wa?.contentSafeAreaInset);
+    applyThemeParams(
+      { ...readHashThemeParams(), ...wa?.themeParams },
+      wa?.colorScheme,
+    );
+    if (wa?.MainButton?.onClick) setHost(wa.themeParams ?? {});
+    onSafeArea();
+    onContentArea();
     wa?.onEvent?.("themeChanged", onTheme);
+    wa?.onEvent?.("safeAreaChanged", onSafeArea);
+    wa?.onEvent?.("contentSafeAreaChanged", onContentArea);
 
     const onMessage = (e: MessageEvent) => {
-      let data = e.data;
-      if (typeof data === "string") {
-        try {
-          data = JSON.parse(data);
-        } catch {
-          return;
+      const data = readWebViewEvent(e);
+      const payload = data?.eventData;
+      if (data?.eventType === "theme_changed" && payload?.theme_params) {
+        applyThemeParams(payload.theme_params, wa?.colorScheme);
+        if (window.parent !== window && !wa?.MainButton) {
+          setHost(payload.theme_params);
         }
-      }
-      if (
-        data?.eventType === "theme_changed" &&
-        data?.eventData?.theme_params
-      ) {
-        applyThemeParams(data.eventData.theme_params);
+      } else if (data?.eventType === "safe_area_changed") {
+        applyInsets("safe", payload);
+      } else if (data?.eventType === "content_safe_area_changed") {
+        applyInsets("content-safe", payload);
       }
     };
     window.addEventListener("message", onMessage);
+    postWebViewEvent("web_app_request_theme");
+    postWebViewEvent("web_app_request_safe_area");
+    postWebViewEvent("web_app_request_content_safe_area");
+    if (wa?.ready) wa.ready();
+    else postWebViewEvent("web_app_ready");
+    if (wa?.expand) wa.expand();
+    else postWebViewEvent("web_app_expand");
 
     return () => {
       wa?.offEvent?.("themeChanged", onTheme);
+      wa?.offEvent?.("safeAreaChanged", onSafeArea);
+      wa?.offEvent?.("contentSafeAreaChanged", onContentArea);
       window.removeEventListener("message", onMessage);
     };
   }, []);
+  return host;
 }
 
 export function useTelegramMainButton(
@@ -250,58 +278,80 @@ export function useTelegramMainButton(
   text: string,
   busy: boolean,
   onClick: () => void,
+  secondary?: { text: string; onClick: () => void },
 ) {
+  const host = useContext(TelegramHost);
+  const departing = useContext(DepartingPage);
   const cbRef = useRef(onClick);
   cbRef.current = onClick;
+  const secondaryRef = useRef(secondary);
+  secondaryRef.current = secondary;
+  const secondaryText = secondary?.text;
+  const sdkButton = window.Telegram?.WebApp?.MainButton;
 
   useEffect(() => {
-    const wa = window.Telegram?.WebApp;
-    const handler = () => cbRef.current();
-
-    if (wa?.MainButton) {
-      if (visible) {
-        wa.MainButton.setText?.(text);
-        wa.MainButton.show?.();
-        if (busy) {
-          wa.MainButton.disable?.();
-          wa.MainButton.showProgress?.(false);
-        } else {
-          wa.MainButton.enable?.();
-          wa.MainButton.hideProgress?.();
-        }
-        wa.MainButton.onClick?.(handler);
+    if (!host || !visible || departing) return;
+    const handler = () => {
+      if (!busy) cbRef.current();
+    };
+    if (sdkButton) {
+      sdkButton.setText?.(text);
+      sdkButton.show?.();
+      if (busy) {
+        sdkButton.disable?.();
+        sdkButton.showProgress?.(false);
       } else {
-        wa.MainButton.hide?.();
+        sdkButton.enable?.();
+        sdkButton.hideProgress?.();
       }
+      sdkButton.onClick?.(handler);
+      return () => {
+        sdkButton.offClick?.(handler);
+        sdkButton.hide?.();
+      };
     }
-
     postWebViewEvent("web_app_setup_main_button", {
-      is_visible: visible,
+      is_visible: true,
       is_active: !busy,
       is_progress_visible: busy,
+      color: host.button_color,
+      text_color: host.button_text_color,
       text,
     });
-
+    if (secondaryText) {
+      postWebViewEvent("web_app_setup_secondary_button", {
+        is_visible: true,
+        is_active: !busy,
+        is_progress_visible: false,
+        position: "left",
+        text: secondaryText,
+        color: host.secondary_bg_color || host.bg_color,
+        text_color:
+          host.accent_text_color || host.link_color || host.text_color,
+      });
+    }
     const onMessage = (e: MessageEvent) => {
-      let data = e.data;
-      if (typeof data === "string") {
-        try {
-          data = JSON.parse(data);
-        } catch {
-          return;
-        }
-      }
-      if (data?.eventType === "main_button_pressed" && visible && !busy) {
-        cbRef.current();
-      }
+      if (busy) return;
+      const data = readWebViewEvent(e);
+      if (data?.eventType === "main_button_pressed") handler();
+      if (data?.eventType === "secondary_button_pressed")
+        secondaryRef.current?.onClick();
     };
     window.addEventListener("message", onMessage);
-
     return () => {
-      wa?.MainButton?.offClick?.(handler);
       window.removeEventListener("message", onMessage);
+      postWebViewEvent("web_app_setup_main_button", {
+        is_visible: false,
+        text: "",
+      });
+      if (secondaryText)
+        postWebViewEvent("web_app_setup_secondary_button", {
+          is_visible: false,
+          text: "",
+        });
     };
-  }, [visible, text, busy]);
+  }, [host, visible, departing, text, busy, secondaryText, sdkButton]);
+  return { nativeMain: !!host, nativeSecondary: !!host && !sdkButton };
 }
 
 export function useTelegramBackButton(onBack: () => void, visible = true) {

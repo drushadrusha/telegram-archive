@@ -26,11 +26,13 @@ test("Local Web K renders avatars, stickers and maps and streams archived media"
   await archive.getByTitle("Settings", { exact: true }).click();
   await expect(archive.getByText("Download client invite")).toHaveCount(0);
   await expect(archive.getByText("Location messages")).toHaveCount(0);
-  await archive
-    .context()
-    .route("https://tile.openstreetmap.org/**", (r) =>
-      r.fulfill({ path: "../examples/lake.jpg" }),
-    );
+  for (const pattern of [
+    "https://tileservers.com/**",
+    "https://tile.openstreetmap.org/**",
+  ])
+    await archive
+      .context()
+      .route(pattern, (r) => r.fulfill({ path: "../examples/lake.jpg" }));
   const popup = archive.waitForEvent("popup");
   await archive
     .getByRole("button", { name: "Open in Telegram Web (experimental)" })

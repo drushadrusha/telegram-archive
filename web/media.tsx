@@ -13,7 +13,7 @@ import {
 } from "lucide-react";
 import { gunzipSync, strFromU8 } from "fflate";
 import { type Msg, type Asset, bytes, api, warn } from "./api";
-function Animated({ src }: { src: string }) {
+export function Animated({ src, once = false }: { src: string; once?: boolean }) {
   const ref = useRef<HTMLSpanElement>(null);
   useEffect(() => {
     let dead = false,
@@ -27,8 +27,8 @@ function Animated({ src }: { src: string }) {
         const anim = lottie.loadAnimation({
           container: ref.current,
           renderer: "svg",
-          loop: true,
-          autoplay: true,
+          loop: !once,
+          autoplay: !once || !matchMedia("(prefers-reduced-motion: reduce)").matches,
           animationData: JSON.parse(
             strFromU8(gunzipSync(new Uint8Array(data))),
           ),
@@ -36,13 +36,13 @@ function Animated({ src }: { src: string }) {
         stop = () => anim.destroy();
       })
       .catch(() => {
-        if (ref.current) ref.current.textContent = "Sticker unavailable";
+        if (!once && ref.current) ref.current.textContent = "Sticker unavailable";
       });
     return () => {
       dead = true;
       stop();
     };
-  }, [src]);
+  }, [src, once]);
   return <span ref={ref} className="lottie" />;
 }
 function Sticker({ src, mime }: { src: string; mime: string }) {
