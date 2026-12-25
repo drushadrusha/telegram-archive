@@ -63,7 +63,12 @@ func botAvatarBytes(photoID int64) []byte {
 const archiveBotID int64 = 777000100
 
 func archiveAppURL() string {
-	if v := os.Getenv("ARCHIVE_PUBLIC_URL"); v != "" {
+	if v := strings.TrimSpace(os.Getenv("ARCHIVE_PUBLIC_URL")); v != "" {
+		u, err := url.Parse(v)
+		if err == nil && u.Scheme != "" && u.Host != "" && (u.Path == "" || u.Path == "/") {
+			u.Path = "/miniapp/"
+			return u.String()
+		}
 		return v
 	}
 	// Use localhost:8080 (different origin from 127.0.0.1:8080, same single port)

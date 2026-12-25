@@ -104,7 +104,7 @@
               </li>
 
               <li class="step">
-                <h3>Create the Compose files</h3>
+                <h3>Create <code>compose.yaml</code></h3>
                 <p>
                   Make an empty directory for the stack and save this as
                   <code>compose.yaml</code>:
@@ -116,78 +116,26 @@
                   <pre
                     tabindex="0"
                     role="group"
-                    aria-label="Complete Compose file using the published Telegram Archive image"
+                    aria-label="Minimal Compose file using the published Telegram Archive image"
                   ><code>services:
   archive:
     image: ghcr.io/drushadrusha/telegram-archive:latest
     platform: linux/amd64
     restart: unless-stopped
     ports:
-      - "127.0.0.1:${PORT:-8080}:8080"
-    environment:
-      ARCHIVE_MT_LISTEN: "127.0.0.1:17300"
-      ARCHIVE_PUBLIC_URL: ${ARCHIVE_PUBLIC_URL}
-      TG_API_ID: ${TG_API_ID:-}
-      TG_API_HASH: ${TG_API_HASH:-}
-      SECURE_COOKIE: ${SECURE_COOKIE:-false}
-      WHISPER_URL: ${WHISPER_URL:-http://whisper:8080/inference}
+      - "127.0.0.1:8080:8080"
     volumes:
       - ./secrets:/run/secrets
-      - ${ARCHIVE_DATA:-./data}:/app/data
-      - ${ARCHIVE_MEDIA:-./media}:/app/media
-    security_opt: [no-new-privileges:true]
-    cap_drop: [ALL]
-
-  # Optional transcription; started only with --profile whisper.
-  whisper:
-    image: ghcr.io/ggml-org/whisper.cpp:main
-    platform: linux/amd64
-    profiles: ["whisper"]
-    restart: unless-stopped
-    command:
-      - whisper-server
-      - -m
-      - /models/${WHISPER_MODEL:-ggml-small-q5_1.bin}
-      - --host
-      - 0.0.0.0
-      - --port
-      - "8080"
-      - -l
-      - auto
-    volumes:
-      - ./data/whisper:/models:ro
+      - ./data:/app/data
+      - ./media:/app/media
     security_opt: [no-new-privileges:true]
     cap_drop: [ALL]</code></pre>
                 </div>
                 <p>
                   The published image is built for <code>linux/amd64</code>. The
                   pinned <code>platform</code> line lets Docker run it through
-                  amd64 emulation on Apple Silicon. The <code>whisper</code>
-                  service is optional and is not started by
-                  <code>docker compose up -d</code>.
-                </p>
-                <p>
-                  Then save this as <code>.env</code> beside it, replacing the
-                  example values with your pair:
-                </p>
-                <div class="code-block">
-                  <div class="code-top">
-                    <span class="code-label">.env</span>
-                  </div>
-                  <pre
-                    tabindex="0"
-                    role="group"
-                    aria-label="Example .env file with Telegram API credentials and port"
-                  ><code>TG_API_ID=1234567
-TG_API_HASH=0123456789abcdef0123456789abcdef
-PORT=8080
-ARCHIVE_PUBLIC_URL=http://localhost:8080/miniapp/
-# Optional, when using the whisper profile:
-# WHISPER_MODEL=ggml-small-q5_1.bin</code></pre>
-                </div>
-                <p>
-                  If you change <code>PORT</code>, change
-                  <code>ARCHIVE_PUBLIC_URL</code> to the same host and port.
+                  amd64 emulation on Apple Silicon. No <code>.env</code> file is
+                  required for local startup.
                 </p>
               </li>
 
@@ -213,12 +161,10 @@ docker compose up -d</code></pre>
                   <code>ghcr.io/drushadrusha/telegram-archive:latest</code> and
                   serves the app. Open
                   <a href="http://127.0.0.1:8080/">http://127.0.0.1:8080/</a>
-                  (or the host port you chose) and go to the
-                  <strong>System</strong> folder. Open
-                  <strong>Chat Archive</strong>. If you did not set credentials
-                  in <code>.env</code>, enter them under
-                  <strong>Set up Telegram</strong>. Sign in with a QR code or
-                  phone number, select chats, and choose
+                  and go to the <strong>System</strong> folder. Open
+                  <strong>Chat Archive</strong>, enter your API ID and hash
+                  under <strong>Set up Telegram</strong>, sign in with a QR code
+                  or phone number, select chats, and choose
                   <strong>Scan selected</strong>.
                 </p>
                 <p>
@@ -510,20 +456,25 @@ docker compose up -d</code></pre>
 
             <h3 id="proxy">Reverse proxy and HTTPS</h3>
             <p>
-              Behind a reverse proxy, set <code>ARCHIVE_PUBLIC_URL</code> to the
-              public Mini App URL (ending in <code>/miniapp/</code>) and
-              <code>ARCHIVE_PARENT_ORIGIN</code> to the origin allowed to embed
-              it. Add them to the archive service's <code>environment</code> in
-              <code>compose.yaml</code>. Set <code>SECURE_COOKIE=true</code>
-              when serving over HTTPS.
+              Behind a reverse proxy on a single domain, set only
+              <code>ARCHIVE_PUBLIC_URL</code> (for example
+              <code>https://tg.example.com</code>; <code>/miniapp/</code> is
+              added automatically when the path is empty). Cookies are marked
+              <code>Secure</code> automatically when the proxy forwards
+              <code>X-Forwarded-Proto: https</code>; set
+              <code>SECURE_COOKIE=true</code> only if TLS is terminated without
+              that header.
+            </p>
+            <p>
+              <code>ARCHIVE_PARENT_ORIGIN</code> is only needed for split-domain
+              deployments where Web K and the Mini App iframe use different
+              origins.
             </p>
 
             <h3 id="environment">Environment reference</h3>
             <p>
-              The defaults below come from the Compose file in Quick start.
-              Variables marked <code>.env</code> are read by Compose; optional
-              proxy, auth and AI variables must also be added to the archive
-              service's <code>environment</code>.
+              All variables below are optional. For local startup, no
+              <code>.env</code> file or environment variables are required.
             </p>
             <div
               class="table-scroll"
@@ -547,65 +498,48 @@ docker compose up -d</code></pre>
                     <th scope="row">
                       <code>TG_API_ID</code>, <code>TG_API_HASH</code>
                     </th>
-                    <td data-label="Set in"><code>.env</code></td>
+                    <td data-label="Set in">service environment or UI</td>
                     <td data-label="Purpose">
-                      Telegram application pair. Can be left blank and entered
-                      later in Chat Archive.
+                      Optional pre-fill for the Telegram application pair. By
+                      default, enter them under <strong>Set up Telegram</strong>
+                      in Chat Archive.
                     </td>
                   </tr>
                   <tr>
-                    <th scope="row"><code>PORT</code></th>
-                    <td data-label="Set in"><code>.env</code></td>
+                    <th scope="row"><code>ARCHIVE_PUBLIC_URL</code></th>
+                    <td data-label="Set in">service environment</td>
                     <td data-label="Purpose">
-                      Host port published by Compose. Default 8080; the app
-                      still listens on 8080 inside the container.
+                      Public URL behind a reverse proxy or non-default port
+                      (e.g. <code>https://tg.example.com</code>). If no path is
+                      given, <code>/miniapp/</code> is appended automatically.
+                      Default <code>http://localhost:8080/miniapp/</code>.
+                    </td>
+                  </tr>
+                  <tr>
+                    <th scope="row"><code>ARCHIVE_PARENT_ORIGIN</code></th>
+                    <td data-label="Set in">service environment</td>
+                    <td data-label="Purpose">
+                      Only for split-domain setups where Web K and Mini Apps
+                      live on different origins. Enables
+                      <code>SameSite=None</code> cookies and adds the origin to
+                      CSP/WebSocket allowlists.
                     </td>
                   </tr>
                   <tr>
                     <th scope="row"><code>SECURE_COOKIE</code></th>
-                    <td data-label="Set in"><code>.env</code></td>
+                    <td data-label="Set in">service environment</td>
                     <td data-label="Purpose">
-                      Set <code>true</code> when serving over HTTPS to mark
-                      archive cookies Secure. Default <code>false</code>.
+                      Force <code>Secure</code> on auth cookies when HTTPS is
+                      terminated without <code>X-Forwarded-Proto: https</code>.
+                      Default <code>false</code> (auto-enabled on HTTPS).
                     </td>
                   </tr>
                   <tr>
                     <th scope="row"><code>WHISPER_URL</code></th>
-                    <td data-label="Set in"><code>.env</code> or Settings</td>
+                    <td data-label="Set in">service environment or Settings</td>
                     <td data-label="Purpose">
-                      Whisper inference endpoint. Compose defaults to
-                      <code>http://whisper:8080/inference</code>.
-                    </td>
-                  </tr>
-                  <tr>
-                    <th scope="row"><code>WHISPER_MODEL</code></th>
-                    <td data-label="Set in"><code>.env</code></td>
-                    <td data-label="Purpose">
-                      Model filename expected by the optional
-                      <code>whisper</code> profile in
-                      <code>data/whisper/</code>. Default
-                      <code>ggml-small-q5_1.bin</code>.
-                    </td>
-                  </tr>
-                  <tr>
-                    <th scope="row">
-                      <code>ARCHIVE_DATA</code>, <code>ARCHIVE_MEDIA</code>
-                    </th>
-                    <td data-label="Set in"><code>.env</code></td>
-                    <td data-label="Purpose">
-                      Host paths mounted as the data and media volumes. Defaults
-                      <code>./data</code> and <code>./media</code>.
-                    </td>
-                  </tr>
-                  <tr>
-                    <th scope="row">
-                      <code>ARCHIVE_PUBLIC_URL</code>,
-                      <code>ARCHIVE_PARENT_ORIGIN</code>
-                    </th>
-                    <td data-label="Set in">service environment</td>
-                    <td data-label="Purpose">
-                      Public Mini App URL (ending in <code>/miniapp/</code>) and
-                      the origin allowed to embed it behind a reverse proxy.
+                      Whisper inference endpoint (for example
+                      <code>http://whisper:8080/inference</code>).
                     </td>
                   </tr>
                   <tr>

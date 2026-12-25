@@ -15,4 +15,6 @@ archive-invite*.json
 
 webk/upstream/
 .impeccable/
+DESIGN.md
+PRODUCT.md
 .DS_Store

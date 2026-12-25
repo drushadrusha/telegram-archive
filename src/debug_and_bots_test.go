@@ -39,6 +39,18 @@ func TestDebugShowcaseAndBotPersistenceAndRoundThumb(t *testing.T) {
 	if got := val("select count(*) from messages where chat=?", fmt.Sprintf("u%d", aiBotID)); got != "0" {
 		t.Fatalf("expected AI history to stay cleared, got %s messages", got)
 	}
+	for _, tc := range []struct{ in, want string }{
+		{"", "http://localhost:8080/miniapp/"},
+		{"https://tg.example.com", "https://tg.example.com/miniapp/"},
+		{"https://tg.example.com/", "https://tg.example.com/miniapp/"},
+		{"https://tg.example.com/miniapp/", "https://tg.example.com/miniapp/"},
+		{"https://apps.example.com/custom/", "https://apps.example.com/custom/"},
+	} {
+		t.Setenv("ARCHIVE_PUBLIC_URL", tc.in)
+		if got := archiveAppURL(); got != tc.want {
+			t.Fatalf("archiveAppURL(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
 
 	run("insert into chats(id,title,kind,archived) values('u99','Newer','Private',1),('u88','Older','Private',1)")
 	for _, m := range []Message{
