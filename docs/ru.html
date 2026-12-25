@@ -6,7 +6,7 @@
     <title>Документация Telegram Archive</title>
     <meta
       name="description"
-      content="Практическая документация по Telegram Archive: локальный архив ваших чатов, историй и медиа из Telegram с поиском, работающий через Telegram Web K."
+      content="Telegram Archive — ваша личная копия чатов, историй и медиа из Telegram с поиском прямо в интерфейсе Telegram Web K."
     />
     <meta name="theme-color" content="#ffffff" />
     <link rel="icon" href="assets/archive-mark.svg" type="image/svg+xml" />
@@ -15,7 +15,7 @@
     <script src="assets/docs.js" defer></script>
   </head>
   <body>
-    <a class="skip-link" href="#main">Перейти к содержимому</a>
+    <a class="skip-link" href="#main">К тексту</a>
 
     <main id="main">
       <div class="docs-shell">
@@ -28,10 +28,10 @@
                   >Быстрый старт</a
                 >
               </li>
-              <li><a href="#features">Возможности</a></li>
+              <li><a href="#features">Что умеет</a></li>
               <li><a href="#settings">Настройки</a></li>
-              <li><a href="#operations">Эксплуатация</a></li>
-              <li><a href="#faq">Частые вопросы</a></li>
+              <li><a href="#operations">Обслуживание</a></li>
+              <li><a href="#faq">Вопросы</a></li>
             </ol>
           </nav>
         </aside>
@@ -40,25 +40,23 @@
           <div class="doc-head">
             <h1>Telegram Archive</h1>
             <p class="lang-note">
-              Этот гайд также доступен
+              То же самое
               <a href="index.html" hreflang="en" lang="en"
                 >на английском (English)</a
               >.
             </p>
             <p class="lead">
-              Локальный архив ваших чатов, историй и медиа из Telegram с
-              полнотекстовым поиском, работающий через интерфейс Telegram Web K.
-              Локальный Go-сервер использует нативный MTProto поверх WebSocket и
-              хранит данные в SQLite и контент-адресуемом каталоге медиафайлов.
-              Это неофициальный проект, не связанный с Telegram.
+              Личная копия ваших чатов, историй и медиа из Telegram с поиском.
+              Открывается в знакомом интерфейсе Telegram Web K: внутри крутится
+              небольшой Go-сервер, база SQLite и папка с медиафайлами. Это
+              неофициальный проект, с Telegram он никак не связан.
             </p>
             <div class="callout">
               <p>
-                Чтение чатов, полнотекстовый поиск, расшифровки и скачанные
-                медиафайлы обслуживаются вашим локальным сервером. Резервное
-                копирование и вход в аккаунт обращаются к Telegram; сторонние
-                провайдеры карт, перевода и ИИ могут выполнять собственные
-                запросы при их включении.
+                Всё сохранённое — чаты, поиск, расшифровки голосовых и файлы —
+                живёт у вас локально. В сеть проект ходит только когда вы сами
+                входите в Telegram, запускаете бэкап или включаете карты,
+                перевод и ИИ.
               </p>
             </div>
           </div>
@@ -71,10 +69,10 @@
                   >Быстрый старт</a
                 >
               </li>
-              <li><a href="#features">Возможности</a></li>
+              <li><a href="#features">Что умеет</a></li>
               <li><a href="#settings">Настройки</a></li>
-              <li><a href="#operations">Эксплуатация</a></li>
-              <li><a href="#faq">Частые вопросы</a></li>
+              <li><a href="#operations">Обслуживание</a></li>
+              <li><a href="#faq">Вопросы</a></li>
             </ol>
           </details>
 
@@ -85,17 +83,16 @@
           >
             <h2 id="quickstart-title">Быстрый старт</h2>
             <p class="section-lead">
-              Вам понадобятся Docker с Compose, исходящий доступ в сеть к
-              Telegram и аккаунт Telegram. Конфигурация ниже загружает готовый
-              образ <code>ghcr.io/drushadrusha/telegram-archive:latest</code> —
-              локально собирать ничего не нужно.
+              Нужен только Docker с Compose и аккаунт в Telegram. Образ готовый
+              (есть и под <code>amd64</code>, и под <code>arm64</code>), ничего
+              собирать руками не придётся.
             </p>
 
             <ol class="steps">
               <li class="step">
-                <h3>Получите Telegram API ID и hash</h3>
+                <h3>Возьмите API ID и API hash</h3>
                 <p>
-                  Создайте приложение на
+                  Зайдите на
                   <a
                     href="https://my.telegram.org/apps"
                     target="_blank"
@@ -103,20 +100,15 @@
                     >my.telegram.org/apps<span class="visually-hidden">
                       (откроется в новой вкладке)</span
                     ></a
-                  >
-                  и скопируйте его <strong>API ID</strong> и
-                  <strong>API hash</strong>. Архив использует их для работы
-                  клиента Telegram. Их также можно ввести позже в разделе
-                  <strong>Set up Telegram</strong> внутри Chat Archive.
+                  >, создайте приложение и скопируйте <strong>API ID</strong> и
+                  <strong>API hash</strong>. Они понадобятся позже прямо внутри
+                  интерфейса — в файле конфига их писать не обязательно.
                 </p>
               </li>
 
               <li class="step">
-                <h3>Создайте <code>compose.yaml</code></h3>
-                <p>
-                  Создайте пустую директорию для стека и сохраните в ней файл
-                  <code>compose.yaml</code>:
-                </p>
+                <h3>Сохраните <code>compose.yaml</code></h3>
+                <p>Создайте пустую папку и положите туда этот файл:</p>
                 <div class="code-block">
                   <div class="code-top">
                     <span class="code-label">compose.yaml</span>
@@ -124,11 +116,10 @@
                   <pre
                     tabindex="0"
                     role="group"
-                    aria-label="Минимальный Compose-файл с опубликованным образом Telegram Archive"
+                    aria-label="Простой compose.yaml для запуска Telegram Archive"
                   ><code>services:
   archive:
     image: ghcr.io/drushadrusha/telegram-archive:latest
-    platform: linux/amd64
     restart: unless-stopped
     ports:
       - "127.0.0.1:8080:8080"
@@ -137,22 +128,31 @@
       - ./data:/app/data
       - ./media:/app/media
     security_opt: [no-new-privileges:true]
-    cap_drop: [ALL]</code></pre>
+    cap_drop: [ALL]
+
+  # Если нужна расшифровка голосовых — раскомментируйте блок ниже
+  # (и положите модель в ./data/whisper/ggml-small-q5_1.bin)
+  #
+  # whisper:
+  #   image: ghcr.io/ggml-org/whisper.cpp:main
+  #   restart: unless-stopped
+  #   command:
+  #     - whisper-server -m /models/ggml-small-q5_1.bin --host 0.0.0.0 --port 8080 -l auto
+  #   volumes:
+  #     - ./data/whisper:/models:ro
+  #   security_opt: [no-new-privileges:true]
+  #   cap_drop: [ALL]</code></pre>
                 </div>
                 <p>
-                  Опубликованный образ собран под <code>linux/amd64</code>.
-                  Указание <code>platform</code> позволяет Docker запускать его
-                  через эмуляцию amd64 на Apple Silicon. Для локального запуска
-                  файл <code>.env</code> не требуется.
+                  Файл <code>.env</code> не нужен. Если потом захотите включить
+                  расшифровку голосовых — просто раскомментируйте блок
+                  <code>whisper</code> и в настройках укажите адрес
+                  <code>http://whisper:8080/inference</code>.
                 </p>
               </li>
 
               <li class="step">
-                <h3>Запустите стек и войдите в аккаунт</h3>
-                <p>
-                  В той же директории создайте каталоги для томов и запустите
-                  образ:
-                </p>
+                <h3>Запустите и зайдите в аккаунт</h3>
                 <div class="code-block">
                   <div class="code-top">
                     <span class="code-label">shell · старт</span>
@@ -160,33 +160,29 @@
                   <pre
                     tabindex="0"
                     role="group"
-                    aria-label="Создание директорий и запуск архива через Docker Compose"
+                    aria-label="Создание папок и запуск через Docker Compose"
                   ><code>mkdir -p data media secrets
 docker compose up -d</code></pre>
                 </div>
                 <p>
-                  Compose скачает
-                  <code>ghcr.io/drushadrusha/telegram-archive:latest</code> и
-                  запустит приложение. Откройте
-                  <a href="http://127.0.0.1:8080/">http://127.0.0.1:8080/</a>
-                  и перейдите в папку <strong>System</strong>. Откройте
-                  <strong>Chat Archive</strong>, введите API ID и hash в
+                  Откройте
+                  <a href="http://127.0.0.1:8080/">http://127.0.0.1:8080/</a> и
+                  зайдите в папку <strong>System</strong>. Откройте бота
+                  <strong>Chat Archive</strong>, введите API ID и API hash в
                   разделе <strong>Set up Telegram</strong>, войдите по QR-коду
-                  или номеру телефона, выберите нужные чаты и нажмите
+                  или телефону, выберите нужные чаты и нажмите
                   <strong>Scan selected</strong>.
                 </p>
                 <p>
-                  Задача пройдёт этапы сканирования, загрузки и проверки
-                  (Scanning, Downloading, Verifying). Резервные копии
-                  запускаются вручную и выполняются по одной за раз — не
-                  останавливайте контейнер, пока задача не завершится.
+                  Дальше всё пойдёт по этапам: сканирование, загрузка и
+                  проверка. Пока бэкап работает, контейнер лучше не
+                  останавливать.
                 </p>
                 <p>
-                  Проверить состояние можно командой
-                  <code>docker compose ps</code>, а следить за логами — через
-                  <code>docker compose logs -f archive</code>. Остановить стек
-                  можно командой <code>docker compose down</code>; ваши данные
-                  останутся в примонтированных директориях.
+                  Полезные команды: <code>docker compose ps</code> (проверить
+                  статус), <code>docker compose logs -f archive</code>
+                  (посмотреть логи), <code>docker compose down</code>
+                  (остановить — все файлы останутся на месте).
                 </p>
               </li>
             </ol>
@@ -197,11 +193,10 @@ docker compose up -d</code></pre>
             id="features"
             aria-labelledby="features-title"
           >
-            <h2 id="features-title">Мини-приложения и возможности</h2>
+            <h2 id="features-title">Что умеет</h2>
             <p class="section-lead">
-              Четыре встроенных мини-приложения закрывают основные сценарии
-              работы. Они находятся в папке <strong>System</strong> и
-              открываются как обычные чаты с ботами.
+              Всё управление вынесено в четыре встроенных бота. Они лежат в
+              папке <strong>System</strong> и открываются как обычные чаты.
             </p>
 
             <ul class="mini-apps">
@@ -215,8 +210,7 @@ docker compose up -d</code></pre>
                 <div>
                   <h3>Chat Archive <code class="handle">@archive_bot</code></h3>
                   <p>
-                    Подключение аккаунта, просмотр и выбор чатов, запуск или
-                    обновление резервной копии и переход в локальный архив.
+                    Вход в Telegram, выбор чатов, запуск и обновление бэкапов.
                   </p>
                 </div>
               </li>
@@ -233,8 +227,8 @@ docker compose up -d</code></pre>
                     <code class="handle">@story_archive_bot</code>
                   </h3>
                   <p>
-                    Просмотр и сохранение историй профилей для последующего
-                    локального просмотра.
+                    Просмотр и сохранение историй из профилей, чтобы потом
+                    смотреть их локально.
                   </p>
                 </div>
               </li>
@@ -250,8 +244,8 @@ docker compose up -d</code></pre>
                     Settings <code class="handle">@archive_settings_bot</code>
                   </h3>
                   <p>
-                    Настройка расшифровки через Whisper, Archive AI, тайлов
-                    карт, перевода и защиты доступа.
+                    Настройка Whisper, Archive AI, карт, перевода и пароля на
+                    вход.
                   </p>
                 </div>
               </li>
@@ -262,38 +256,41 @@ docker compose up -d</code></pre>
                     Archive AI <code class="handle">@archive_ai_bot</code>
                   </h3>
                   <p>
-                    Поиск по сообщениям и расшифровкам. При подключении
-                    OpenAI-совместимой модели можно задавать вопросы и
-                    переходить по ссылкам прямо к исходным сообщениям.
+                    Полноценный ИИ-помощник: отвечает на любые вопросы со
+                    стримингом ответа, умеет искать по сообщениям и расшифровкам
+                    Whisper, пересылать найденное прямо в чат и работать с
+                    «Избранным» (читать, писать, пересылать, удалять). Команда
+                    <code>/new</code> чистит переписку и сбрасывает контекст.
                   </p>
                 </div>
               </li>
             </ul>
 
-            <h3>Другие возможности</h3>
+            <h3>Ещё из полезного</h3>
             <ul class="feature-list">
               <li>
-                <strong
-                  >Диалоги, папки, закреплённые и «Избранное».</strong
-                >
-                Просматривайте архивные чаты, папки, закреплённые сообщения,
-                контакты, темы, обои, превью геолокаций и медиафайлы через
-                Telegram Web K.
+                <strong>Обычный Telegram-опыт.</strong> Чаты, папки, закрепы,
+                контакты, темы, обои, карты для геометок и все медиафайлы прямо
+                в Web K.
               </li>
               <li>
-                <strong>Поддержка нескольких аккаунтов.</strong> У каждого
-                аккаунта свои чаты, файлы и сессия Telegram; переключаться
-                между ними можно через боковое меню.
+                <strong>Живое «Избранное».</strong> В Saved Messages можно
+                писать и загружать фото, видео, голосовые, кружочки, файлы,
+                альбомы, геопозиции и контакты — и даже скидывать туда картинки
+                в Archive AI.
               </li>
               <li>
-                <strong>Поиск по речи.</strong> SQLite FTS5 индексирует текст
-                сообщений и расшифровки Whisper; Archive AI использует этот
-                индекс для поиска по ключевым словам и транскриптам.
+                <strong>Несколько аккаунтов.</strong> У каждого аккаунта своя
+                база, файлы и сессия Telegram. Переключаются через боковое меню.
               </li>
               <li>
-                <strong>Встроенный перевод.</strong> Перевод сообщений внутри
-                интерфейса работает через MyMemory — провайдер отображается в
-                Settings.
+                <strong>Поиск по голосовым.</strong> Тексты сообщений и
+                расшифровки Whisper индексируются в SQLite FTS5 — ищутся
+                мгновенно.
+              </li>
+              <li>
+                <strong>Перевод сообщений.</strong> Работает прямо в чате через
+                MyMemory.
               </li>
             </ul>
           </section>
@@ -305,68 +302,62 @@ docker compose up -d</code></pre>
           >
             <h2 id="settings-title">Настройки</h2>
             <p class="section-lead">
-              Откройте <strong>Settings</strong> в папке System, чтобы изменить
-              параметры дополнительных сервисов после установки. Доступны
-              следующие разделы:
+              Всё настраивается прямо в боте <strong>Settings</strong> (папка
+              System) — перезапускать контейнер не нужно:
             </p>
 
             <div
               class="table-scroll"
               tabindex="0"
               role="region"
-              aria-label="Разделы мини-приложения Settings"
+              aria-label="Разделы настроек"
             >
               <table class="settings-table">
                 <caption class="visually-hidden">
-                  Разделы мини-приложения Settings и их назначение
+                  Разделы бота Settings и что в них меняется
                 </caption>
                 <thead>
                   <tr>
                     <th scope="col">Раздел</th>
-                    <th scope="col">Что внутри</th>
+                    <th scope="col">Что там</th>
                   </tr>
                 </thead>
                 <tbody>
                   <tr>
                     <th scope="row">Transcription</th>
                     <td>
-                      Указание и проверка URL API Whisper, включение
-                      автоматической расшифровки новых голосовых и
-                      видеосообщений, постановка в очередь накопившихся записей
-                      и счётчики прогресса.
+                      Адрес Whisper и кнопка проверки, авторасшифровка новых
+                      голосовых и кружочков, запуск по старым записям и
+                      прогресс.
                     </td>
                   </tr>
                   <tr>
                     <th scope="row">Archive AI</th>
                     <td>
-                      Подключение <code>@archive_ai_bot</code> к
-                      OpenAI-совместимому эндпоинту или Ollama, выбор модели и
-                      при необходимости API-ключ. Без модели бот по-прежнему
-                      ищет по сообщениям и расшифровкам.
+                      Адрес любого OpenAI-совместимого API (Ollama, OpenAI,
+                      DeepSeek, LM Studio), имя модели и API-ключ. Даже без
+                      модели бот умеет искать по архиву.
                     </td>
                   </tr>
                   <tr>
                     <th scope="row">Map Tiles</th>
                     <td>
-                      Выбор встроенного провайдера тайлов карты или
-                      пользовательского XYZ-шаблона и настройка строки
-                      атрибуции.
+                      Выбор карт (встроенные пресеты или свой шаблон XYZ) и
+                      подпись источника.
                     </td>
                   </tr>
                   <tr>
                     <th scope="row">Translation</th>
                     <td>
-                      Показывает активного провайдера — MyMemory
-                      (<code>api.mymemory.translated.net</code>), который
-                      используется для перевода сообщений в интерфейсе.
+                      Показывает сервис перевода — сейчас это MyMemory
+                      (<code>api.mymemory.translated.net</code>).
                     </td>
                   </tr>
                   <tr>
                     <th scope="row">Access Security</th>
                     <td>
-                      Включение HTTP Basic Auth, установка логина и пароля, а
-                      также индикация того, что поля заблокированы переменными
-                      окружения.
+                      Логин и пароль (HTTP Basic Auth). Если они заданы через
+                      переменные окружения, поля будут заблокированы.
                     </td>
                   </tr>
                 </tbody>
@@ -375,10 +366,10 @@ docker compose up -d</code></pre>
 
             <div class="callout">
               <p>
-                <strong>Расшифровка речи не обязательна.</strong> В Compose-файле
-                предусмотрен профиль <code>whisper</code>, которому нужна модель
-                whisper.cpp в каталоге <code>data/whisper/</code>. Скачайте
-                модель по умолчанию:
+                <strong>Whisper нужен только для расшифровки голосовых.</strong>
+                Если он нужен — скачайте модель, раскомментируйте блок
+                <code>whisper</code> в <code>compose.yaml</code> и перезапустите
+                стек:
               </p>
             </div>
             <div class="code-block">
@@ -388,31 +379,25 @@ docker compose up -d</code></pre>
               <pre
                 tabindex="0"
                 role="group"
-                aria-label="Загрузка модели Whisper и запуск дополнительного профиля"
+                aria-label="Скачивание модели Whisper и перезапуск"
               ><code>mkdir -p data/whisper
 curl -L --fail -o data/whisper/ggml-small-q5_1.bin \
   https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small-q5_1.bin
 
-docker compose --profile whisper up -d</code></pre>
+docker compose up -d</code></pre>
             </div>
             <p>
-              После этого нажмите <strong>Test</strong> в Settings. По умолчанию
-              <code>WHISPER_URL</code> указывает на
-              <code>http://whisper:8080/inference</code>, а
-              <code>WHISPER_MODEL</code> — на
-              <code>ggml-small-q5_1.bin</code>. Без сервера Whisper голосовые и
-              видеосообщения не расшифровываются.
+              Затем в <strong>Settings → Transcription</strong> укажите
+              <code>http://whisper:8080/inference</code> и нажмите
+              <strong>Test</strong>.
             </p>
 
-            <h3>Защита доступа</h3>
+            <h3>Пароль на вход</h3>
             <p>
-              HTTP Basic Auth по умолчанию выключен. Его можно включить в
-              разделе <strong>Access Security</strong>; пароли сохраняются в
-              виде хешей Argon2id. Если задать обе переменные окружения
-              <code>BASIC_AUTH_USER</code> и <code>BASIC_AUTH_PASS</code>,
-              сервис принудительно использует их и блокирует поля в настройках.
-              Обязательно используйте HTTPS, если архив доступен не только с
-              localhost.
+              По умолчанию пароля нет. Если архив смотрит наружу (не только
+              <code>localhost</code>), включите HTTP Basic Auth в
+              <strong>Access Security</strong> и обязательно заверните его в
+              HTTPS. Пароль хранится в виде хеша Argon2id.
             </p>
           </section>
 
@@ -421,44 +406,41 @@ docker compose --profile whisper up -d</code></pre>
             id="operations"
             aria-labelledby="operations-title"
           >
-            <h2 id="operations-title">Эксплуатация</h2>
+            <h2 id="operations-title">Обслуживание</h2>
 
-            <h3 id="data">Данные и резервные копии</h3>
+            <h3 id="data">Где лежат данные и как их бэкапить</h3>
             <p>
-              Экземпляр пишет данные в три локальные директории. Храните их
-              вместе и делайте бэкап всех трёх каталогов.
+              Всё хранится в трёх папках рядом с <code>compose.yaml</code>.
+              Храните и бэкапьте их всегда вместе:
             </p>
             <dl class="path-list">
               <div>
                 <dt>./data</dt>
                 <dd>
-                  База SQLite с сообщениями, поисковым индексом, настройками и
-                  зашифрованными учётными данными Telegram.
+                  База SQLite: сообщения, поисковый индекс, настройки и
+                  зашифрованная сессия Telegram.
                 </dd>
               </div>
               <div>
                 <dt>./media</dt>
-                <dd>
-                  Контент-адресуемые медиафайлы и сгенерированные миниатюры.
-                </dd>
+                <dd>Скачанные фото, видео, голосовые, файлы и превью.</dd>
               </div>
               <div>
                 <dt>./secrets</dt>
                 <dd>
-                  Ключ шифрования сессии, монтируется в
-                  <code>/run/secrets</code>.
+                  Ключ шифрования, монтируется в <code>/run/secrets</code>.
                 </dd>
               </div>
             </dl>
             <p>
-              Остановите контейнер архива перед копированием директорий, чтобы
-              получить консистентную холодную копию. При потере
-              <code>./secrets</code> учётные данные и сессию в
-              <code>./data</code> нельзя будет расшифровать.
+              Перед копированием лучше остановить контейнер
+              (<code>docker compose stop archive</code>), чтобы база точно
+              скопировалась целиком. Если потерять <code>./secrets</code>,
+              сессию и сохранённые ключи из <code>./data</code> уже не
+              расшифровать.
             </p>
 
             <h3 id="updating">Обновление</h3>
-            <p>Скачайте свежий образ и пересоздайте стек:</p>
             <div class="code-block">
               <div class="code-top">
                 <span class="code-label">shell · обновление</span>
@@ -466,107 +448,94 @@ docker compose --profile whisper up -d</code></pre>
               <pre
                 tabindex="0"
                 role="group"
-                aria-label="Загрузка актуального образа и пересоздание контейнера"
+                aria-label="Обновление образа и перезапуск"
               ><code>docker compose pull archive
 docker compose up -d</code></pre>
             </div>
             <p>
-              Если вы используете профиль Whisper, добавьте
-              <code>--profile whisper</code> к обеим командам. Примонтированные
-              директории data, media и secrets сохраняются при пересоздании
-              контейнера. Сделайте их резервную копию перед обновлением версии.
+              Папки <code>data</code>, <code>media</code> и
+              <code>secrets</code> при обновлении не трогаются.
             </p>
 
-            <h3 id="proxy">Обратный прокси и HTTPS</h3>
+            <h3 id="proxy">Свой домен и HTTPS (reverse proxy)</h3>
             <p>
-              За обратным прокси на одном домене достаточно задать только
-              <code>ARCHIVE_PUBLIC_URL</code> (например,
-              <code>https://tg.example.com</code>; путь
-              <code>/miniapp/</code> добавится автоматически, если путь не
-              указан). Флаг <code>Secure</code> для cookie выставляется
-              автоматически, когда прокси передаёт заголовок
-              <code>X-Forwarded-Proto: https</code>; задавайте
-              <code>SECURE_COOKIE=true</code> только если TLS терминируется
-              без этого заголовка.
+              Если открываете архив через свой домен (например,
+              <code>https://tg.example.com</code>), добавьте в
+              <code>environment</code> только одну переменную:
+              <code>ARCHIVE_PUBLIC_URL: "https://tg.example.com"</code> — путь
+              <code>/miniapp/</code> допишется сам.
             </p>
             <p>
-              Переменная <code>ARCHIVE_PARENT_ORIGIN</code> нужна только при
-              разнесении по разным доменам, когда Web K и iframe
-              мини-приложения работают на разных origin.
+              Флаг <code>Secure</code> на cookie включается сам, если прокси
+              передаёт <code>X-Forwarded-Proto: https</code>. Переменная
+              <code>ARCHIVE_PARENT_ORIGIN</code> нужна только в редком случае,
+              когда сам клиент и мини-приложения висят на разных доменах.
             </p>
 
-            <h3 id="environment">Переменные окружения</h3>
+            <h3 id="environment">Переменные окружения (если вдруг нужны)</h3>
             <p>
-              Все переменные ниже необязательны. Для локального запуска файл
-              <code>.env</code> или переменные окружения не требуются.
+              Для обычного запуска ни одна из них не обязательна — всё можно
+              настроить в интерфейсе.
             </p>
             <div
               class="table-scroll"
               tabindex="0"
               role="region"
-              aria-label="Справочник переменных окружения"
+              aria-label="Переменные окружения"
             >
               <table class="env-table">
                 <caption class="visually-hidden">
-                  Переменные окружения, используемые Telegram Archive
+                  Необязательные переменные окружения Telegram Archive
                 </caption>
                 <thead>
                   <tr>
                     <th scope="col">Переменная</th>
-                    <th scope="col">Где задаётся</th>
-                    <th scope="col">Назначение</th>
+                    <th scope="col">Где задать</th>
+                    <th scope="col">Зачем</th>
                   </tr>
                 </thead>
                 <tbody>
                   <tr>
-                    <th scope="row">
-                      <code>TG_API_ID</code>, <code>TG_API_HASH</code>
-                    </th>
-                    <td data-label="Где задаётся">окружение сервиса или UI</td>
-                    <td data-label="Назначение">
-                      Необязательное предзаполнение пары ключей приложения
-                      Telegram. По умолчанию их вводят в разделе
-                      <strong>Set up Telegram</strong> внутри Chat Archive.
-                    </td>
-                  </tr>
-                  <tr>
                     <th scope="row"><code>ARCHIVE_PUBLIC_URL</code></th>
-                    <td data-label="Где задаётся">окружение сервиса</td>
-                    <td data-label="Назначение">
-                      Публичный URL за обратным прокси или на нестандартном
-                      порту (например, <code>https://tg.example.com</code>). Если
-                      путь не указан, автоматически добавляется
-                      <code>/miniapp/</code>. По умолчанию
+                    <td data-label="Где задать">environment</td>
+                    <td data-label="Зачем">
+                      Внешний адрес за прокси или на другом порту (например,
+                      <code>https://tg.example.com</code>). Путь
+                      <code>/miniapp/</code> добавляется сам. По умолчанию
                       <code>http://localhost:8080/miniapp/</code>.
                     </td>
                   </tr>
                   <tr>
                     <th scope="row"><code>ARCHIVE_PARENT_ORIGIN</code></th>
-                    <td data-label="Где задаётся">окружение сервиса</td>
-                    <td data-label="Назначение">
-                      Только для конфигураций с разными доменами, где Web K и
-                      мини-приложения находятся на разных origin. Включает
-                      cookie <code>SameSite=None</code> и добавляет origin в
-                      списки разрешённых CSP/WebSocket.
+                    <td data-label="Где задать">environment</td>
+                    <td data-label="Зачем">
+                      Только если Web K и мини-приложения открываются с разных
+                      доменов.
+                    </td>
+                  </tr>
+                  <tr>
+                    <th scope="row">
+                      <code>TG_API_ID</code>, <code>TG_API_HASH</code>
+                    </th>
+                    <td data-label="Где задать">environment или UI</td>
+                    <td data-label="Зачем">
+                      Можно указать заранее, если не хотите вводить в Chat
+                      Archive руками.
                     </td>
                   </tr>
                   <tr>
                     <th scope="row"><code>SECURE_COOKIE</code></th>
-                    <td data-label="Где задаётся">окружение сервиса</td>
-                    <td data-label="Назначение">
-                      Принудительно ставит флаг <code>Secure</code> на cookie
-                      авторизации, если HTTPS терминируется без
-                      <code>X-Forwarded-Proto: https</code>. По умолчанию
-                      <code>false</code> (включается автоматически при HTTPS).
+                    <td data-label="Где задать">environment</td>
+                    <td data-label="Зачем">
+                      Принудительно ставит <code>Secure</code> на cookie, если
+                      HTTPS работает без <code>X-Forwarded-Proto: https</code>.
                     </td>
                   </tr>
                   <tr>
                     <th scope="row"><code>WHISPER_URL</code></th>
-                    <td data-label="Где задаётся">
-                      окружение сервиса или Settings
-                    </td>
-                    <td data-label="Назначение">
-                      Эндпоинт инференса Whisper (например,
+                    <td data-label="Где задать">environment или Settings</td>
+                    <td data-label="Зачем">
+                      Адрес Whisper (например,
                       <code>http://whisper:8080/inference</code>).
                     </td>
                   </tr>
@@ -575,10 +544,9 @@ docker compose up -d</code></pre>
                       <code>BASIC_AUTH_USER</code>,
                       <code>BASIC_AUTH_PASS</code>
                     </th>
-                    <td data-label="Где задаётся">окружение сервиса</td>
-                    <td data-label="Назначение">
-                      Принудительно включает HTTP Basic Auth, если заданы обе
-                      переменные; перекрывает настройки из панели Settings.
+                    <td data-label="Где задать">environment</td>
+                    <td data-label="Зачем">
+                      Жёстко задают логин и пароль (перебивают настройки из UI).
                     </td>
                   </tr>
                   <tr>
@@ -586,21 +554,15 @@ docker compose up -d</code></pre>
                       <code>LLM_URL</code>, <code>LLM_MODEL</code>,
                       <code>LLM_API_KEY</code>
                     </th>
-                    <td data-label="Где задаётся">окружение сервиса</td>
-                    <td data-label="Назначение">
-                      Резервные значения эндпоинта, модели и необязательного
-                      ключа для Archive AI. Значения, сохранённые в Settings,
-                      имеют приоритет.
+                    <td data-label="Где задать">environment</td>
+                    <td data-label="Зачем">
+                      Настройки по умолчанию для Archive AI. Если указать другие
+                      в Settings — возьмутся из Settings.
                     </td>
                   </tr>
                 </tbody>
               </table>
             </div>
-            <p>
-              Для изменений, не описанных выше, отредактируйте Compose-файл из
-              раздела «Быстрый старт» и пересоздайте стек командой
-              <code>docker compose up -d</code>.
-            </p>
           </section>
 
           <section class="doc-section" id="faq" aria-labelledby="faq-title">
@@ -609,83 +571,76 @@ docker compose up -d</code></pre>
             <div class="faq-list">
               <details open>
                 <summary>
-                  <span>Это официальное приложение Telegram?</span>
+                  <span>Это официальный Telegram?</span>
                 </summary>
                 <div class="faq-answer">
                   <p>
-                    Нет. Telegram Archive — неофициальный проект, не связанный с
-                    Telegram. Он использует API Telegram и открытый клиент
-                    Telegram Web K; Web K и другие сторонние компоненты
-                    сохраняют свои лицензии.
+                    Нет, это неофициальный проект. Внутри используется
+                    Telegram API и открытый клиент Telegram Web K.
                   </p>
                 </div>
               </details>
               <details>
                 <summary>
-                  <span>Нужен ли Telegram после первого бэкапа?</span>
+                  <span>Нужен ли интернет после первого бэкапа?</span>
                 </summary>
                 <div class="faq-answer">
                   <p>
-                    Вход в аккаунт, создание и обновление резервных копий
-                    обращаются к Telegram. Открытие сохранённых чатов, поиск,
-                    просмотр скачанных медиа и чтение расшифровок работают
-                    полностью локально. Дополнительные провайдеры карт,
-                    перевода и ИИ также могут обращаться к сети.
+                    Нет — читать чаты, искать по сообщениям, смотреть скачанные
+                    медиа и расшифровки можно полностью офлайн. Сеть нужна
+                    только чтобы заходить в Telegram, докачивать новые сообщения
+                    или обращаться к внешним картам, переводу и ИИ.
                   </p>
                 </div>
               </details>
               <details>
                 <summary>
-                  <span>Появляются ли новые сообщения автоматически?</span>
+                  <span>Новые сообщения подтягиваются сами?</span>
                 </summary>
                 <div class="faq-answer">
                   <p>
-                    Нет. Резервное копирование запускается вручную, по одной
-                    задаче за раз. Чтобы обновить чат, запустите
-                    <strong>Scan</strong> или <strong>Update Backup</strong> в
-                    Chat Archive.
+                    Нет, бэкапы запускаются вручную, по одному за раз. Чтобы
+                    докачать свежие сообщения, откройте
+                    <strong>Chat Archive</strong> и нажмите
+                    <strong>Scan</strong> или <strong>Update Backup</strong>.
                   </p>
                 </div>
               </details>
               <details>
                 <summary>
-                  <span>Почему архив делает паузы во время бэкапа?</span>
+                  <span>Почему во время бэкапа бывают паузы?</span>
                 </summary>
                 <div class="faq-answer">
                   <p>
-                    Приложение выдерживает паузы между запросами к Telegram и
-                    автоматически ждёт при ограничениях (cooldown) со стороны
-                    Telegram. Интервал запросов можно увеличить в Chat Archive.
-                    Чтение и поиск по локальному архиву при этом не
-                    прерываются.
+                    Чтобы не словить бан от Telegram, архив специально делает
+                    небольшие паузы между запросами и ждёт, если Telegram просит
+                    сбавить темп. Читать уже сохранённое это не мешает.
                   </p>
                 </div>
               </details>
               <details>
                 <summary>
-                  <span>Что будет, если потерять каталог <code>./secrets</code>?</span>
+                  <span>Что делать, если потерялся <code>./secrets</code>?</span>
                 </summary>
                 <div class="faq-answer">
                   <p>
-                    Восстановите его вместе с <code>./data</code>. Учётные
-                    данные и сессия Telegram внутри <code>./data</code>
-                    зашифрованы ключом из <code>./secrets</code>; без него
-                    расшифровать их невозможно. Восстанавливайте все три
-                    директории из одной и той же резервной копии.
+                    Без ключа из <code>./secrets</code> не получится расшифровать
+                    сессию Telegram и сохранённые API-ключи в
+                    <code>./data</code>. Всегда восстанавливайте все три папки
+                    из одной копии.
                   </p>
                 </div>
               </details>
               <details>
                 <summary>
-                  <span>Можно ли пользоваться Archive AI без LLM?</span>
+                  <span>Archive AI работает без LLM?</span>
                 </summary>
                 <div class="faq-answer">
                   <p>
-                    Да. <code>@archive_ai_bot</code> всё равно ищет по
-                    сообщениям и расшифровкам Whisper через SQLite FTS5. Чтобы
-                    получать ответы на естественном языке, добавьте
-                    OpenAI-совместимый эндпоинт или Ollama, модель и при
-                    необходимости ключ в Settings.
+                    Да — без модели он работает как быстрый поиск по сообщениям
+                    и расшифровкам Whisper. А если подключить OpenAI, DeepSeek,
+                    Ollama или любой другой OpenAI-совместимый API, получите
+                    полноценного агента с инструментами и стримингом.
                   </p>
                 </div>
               </details>

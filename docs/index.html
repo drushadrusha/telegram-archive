@@ -6,7 +6,7 @@
     <title>Telegram Archive documentation</title>
     <meta
       name="description"
-      content="Practical documentation for Telegram Archive: a self-hosted, searchable copy of your Telegram chats, stories and media, served through Telegram Web K."
+      content="A self-hosted, searchable copy of your Telegram chats, stories and media, served through Telegram Web K."
     />
     <meta name="theme-color" content="#ffffff" />
     <link rel="icon" href="assets/archive-mark.svg" type="image/svg+xml" />
@@ -30,7 +30,7 @@
               </li>
               <li><a href="#features">Features</a></li>
               <li><a href="#settings">Settings</a></li>
-              <li><a href="#operations">Operations</a></li>
+              <li><a href="#operations">Maintenance</a></li>
               <li><a href="#faq">FAQ</a></li>
             </ol>
           </nav>
@@ -40,22 +40,20 @@
           <div class="doc-head">
             <h1>Telegram Archive</h1>
             <p class="lang-note">
-              This guide is also available in
+              Also available in
               <a href="ru.html" hreflang="ru" lang="ru">Russian (Русский)</a>.
             </p>
             <p class="lead">
-              A self-hosted, searchable archive of your Telegram chats, stories
-              and media, served through Telegram Web K. The local Go server uses
-              native MTProto over WebSocket and stores its data in SQLite and a
-              content-addressed media directory. This is an unofficial project,
-              not affiliated with Telegram.
+              Your own local copy of Telegram chats, stories and media, with
+              full-text search, inside the familiar Telegram Web K interface.
+              Under the hood it's a small Go server, SQLite and a media folder.
+              Unofficial project, not affiliated with Telegram.
             </p>
             <div class="callout">
               <p>
-                Reading, full-text search, transcripts and archived media are
-                served by this installation. Backup and sign-in talk to
-                Telegram; optional map, translation and AI providers may make
-                their own requests.
+                Everything you archived — chats, search, voice transcripts and
+                files — stays on your machine. It only goes online when you sign
+                in, run a backup, or turn on optional maps, translation or AI.
               </p>
             </div>
           </div>
@@ -70,7 +68,7 @@
               </li>
               <li><a href="#features">Features</a></li>
               <li><a href="#settings">Settings</a></li>
-              <li><a href="#operations">Operations</a></li>
+              <li><a href="#operations">Maintenance</a></li>
               <li><a href="#faq">FAQ</a></li>
             </ol>
           </details>
@@ -82,17 +80,16 @@
           >
             <h2 id="quickstart-title">Quick start</h2>
             <p class="section-lead">
-              You need Docker with Compose, outbound network access to Telegram,
-              and a Telegram account. The stack below pulls the published
-              <code>ghcr.io/drushadrusha/telegram-archive:latest</code> image;
-              nothing needs to be built locally.
+              All you need is Docker with Compose and a Telegram account. The
+              image is prebuilt for both <code>amd64</code> and
+              <code>arm64</code> — nothing to compile.
             </p>
 
             <ol class="steps">
               <li class="step">
-                <h3>Get a Telegram API ID and hash</h3>
+                <h3>Get an API ID and hash</h3>
                 <p>
-                  Create an application at
+                  Open
                   <a
                     href="https://my.telegram.org/apps"
                     target="_blank"
@@ -100,20 +97,15 @@
                     >my.telegram.org/apps<span class="visually-hidden">
                       (opens in a new tab)</span
                     ></a
-                  >
-                  and copy its <strong>API ID</strong> and
-                  <strong>API hash</strong>. The archive uses them for its
-                  Telegram client. You can also enter them later under
-                  <strong>Set up Telegram</strong> in Chat Archive.
+                  >, create an app and copy your <strong>API ID</strong> and
+                  <strong>API hash</strong>. You'll paste them right inside the
+                  app later — no need to put them in a config file.
                 </p>
               </li>
 
               <li class="step">
-                <h3>Create <code>compose.yaml</code></h3>
-                <p>
-                  Make an empty directory for the stack and save this as
-                  <code>compose.yaml</code>:
-                </p>
+                <h3>Save <code>compose.yaml</code></h3>
+                <p>Create an empty folder and save this file inside it:</p>
                 <div class="code-block">
                   <div class="code-top">
                     <span class="code-label">compose.yaml</span>
@@ -121,11 +113,10 @@
                   <pre
                     tabindex="0"
                     role="group"
-                    aria-label="Minimal Compose file using the published Telegram Archive image"
+                    aria-label="Simple compose.yaml for Telegram Archive"
                   ><code>services:
   archive:
     image: ghcr.io/drushadrusha/telegram-archive:latest
-    platform: linux/amd64
     restart: unless-stopped
     ports:
       - "127.0.0.1:8080:8080"
@@ -134,22 +125,30 @@
       - ./data:/app/data
       - ./media:/app/media
     security_opt: [no-new-privileges:true]
-    cap_drop: [ALL]</code></pre>
+    cap_drop: [ALL]
+
+  # Optional voice transcription: uncomment this block and put a model
+  # at ./data/whisper/ggml-small-q5_1.bin
+  #
+  # whisper:
+  #   image: ghcr.io/ggml-org/whisper.cpp:main
+  #   restart: unless-stopped
+  #   command:
+  #     - whisper-server -m /models/ggml-small-q5_1.bin --host 0.0.0.0 --port 8080 -l auto
+  #   volumes:
+  #     - ./data/whisper:/models:ro
+  #   security_opt: [no-new-privileges:true]
+  #   cap_drop: [ALL]</code></pre>
                 </div>
                 <p>
-                  The published image is built for <code>linux/amd64</code>. The
-                  pinned <code>platform</code> line lets Docker run it through
-                  amd64 emulation on Apple Silicon. No <code>.env</code> file is
-                  required for local startup.
+                  No <code>.env</code> file needed. To add voice transcription
+                  later, just uncomment the <code>whisper</code> block and set
+                  <code>http://whisper:8080/inference</code> in Settings.
                 </p>
               </li>
 
               <li class="step">
-                <h3>Start the stack and sign in</h3>
-                <p>
-                  From the same directory, create the mount points and start the
-                  published image:
-                </p>
+                <h3>Start it and sign in</h3>
                 <div class="code-block">
                   <div class="code-top">
                     <span class="code-label">shell · start</span>
@@ -157,31 +156,28 @@
                   <pre
                     tabindex="0"
                     role="group"
-                    aria-label="Create folders and start the archive with Docker Compose"
+                    aria-label="Create folders and start Telegram Archive"
                   ><code>mkdir -p data media secrets
 docker compose up -d</code></pre>
                 </div>
                 <p>
-                  Compose pulls
-                  <code>ghcr.io/drushadrusha/telegram-archive:latest</code> and
-                  serves the app. Open
-                  <a href="http://127.0.0.1:8080/">http://127.0.0.1:8080/</a>
-                  and go to the <strong>System</strong> folder. Open
-                  <strong>Chat Archive</strong>, enter your API ID and hash
+                  Open
+                  <a href="http://127.0.0.1:8080/">http://127.0.0.1:8080/</a>,
+                  go to the <strong>System</strong> folder and open
+                  <strong>Chat Archive</strong>. Enter your API ID and hash
                   under <strong>Set up Telegram</strong>, sign in with a QR code
-                  or phone number, select chats, and choose
+                  or phone number, pick the chats you want, and hit
                   <strong>Scan selected</strong>.
                 </p>
                 <p>
-                  The job moves through Scanning, Downloading and Verifying.
-                  Backups are manual and run one at a time; leave the container
-                  running while a job is in progress.
+                  The backup goes through scanning, downloading and verifying.
+                  Keep the container running until it finishes.
                 </p>
                 <p>
-                  Check the stack with <code>docker compose ps</code> and follow
-                  its log with <code>docker compose logs -f archive</code>. Stop
-                  it with <code>docker compose down</code>; your data stays in
-                  the mounted directories.
+                  Handy commands: <code>docker compose ps</code> (status),
+                  <code>docker compose logs -f archive</code> (logs),
+                  <code>docker compose down</code> (stop — your data stays in
+                  the mounted folders).
                 </p>
               </li>
             </ol>
@@ -192,10 +188,10 @@ docker compose up -d</code></pre>
             id="features"
             aria-labelledby="features-title"
           >
-            <h2 id="features-title">Mini Apps and features</h2>
+            <h2 id="features-title">Features</h2>
             <p class="section-lead">
-              Four built-in Mini Apps cover the main workflows. They live in the
-              default <strong>System</strong> folder and open like ordinary bot
+              Everything is managed through four built-in bots inside the
+              <strong>System</strong> folder — they open just like regular
               chats.
             </p>
 
@@ -210,8 +206,7 @@ docker compose up -d</code></pre>
                 <div>
                   <h3>Chat Archive <code class="handle">@archive_bot</code></h3>
                   <p>
-                    Connect an account, preview and pick chats, start or refresh
-                    a backup, and open the local archive.
+                    Sign in to Telegram, pick chats, and run or refresh backups.
                   </p>
                 </div>
               </li>
@@ -228,7 +223,8 @@ docker compose up -d</code></pre>
                     <code class="handle">@story_archive_bot</code>
                   </h3>
                   <p>
-                    Browse and save profile stories, then view them locally.
+                    Browse and save profile stories so you can watch them
+                    locally later.
                   </p>
                 </div>
               </li>
@@ -244,8 +240,8 @@ docker compose up -d</code></pre>
                     Settings <code class="handle">@archive_settings_bot</code>
                   </h3>
                   <p>
-                    Configure Whisper transcription, Archive AI, map tiles,
-                    translation and access security.
+                    Configure Whisper, Archive AI, map tiles, translation and
+                    login protection.
                   </p>
                 </div>
               </li>
@@ -256,35 +252,39 @@ docker compose up -d</code></pre>
                     Archive AI <code class="handle">@archive_ai_bot</code>
                   </h3>
                   <p>
-                    Search messages and transcripts. With an optional
-                    OpenAI-compatible model, ask questions and follow clickable
-                    links back to the source messages.
+                    A full AI assistant with streaming replies: answers general
+                    questions, searches your messages and Whisper transcripts,
+                    forwards messages straight into the chat, and manages Saved
+                    Messages (read, write, forward, delete). Send
+                    <code>/new</code> to clear the chat and reset context.
                   </p>
                 </div>
               </li>
             </ul>
 
-            <h3>More features</h3>
+            <h3>Also included</h3>
             <ul class="feature-list">
               <li>
-                <strong>Dialogs, folders, pins and saved messages.</strong>
-                Browse archived chats, folders, pinned messages, contacts,
-                themes, wallpapers, location previews and media through Telegram
+                <strong>Native Telegram feel.</strong> Chats, folders, pins,
+                contacts, topics, wallpapers, map previews and all media inside
                 Web K.
               </li>
               <li>
-                <strong>Multi-account archives.</strong> Each account has its
-                own chats, files and Telegram session; switch between them from
-                the sidebar.
+                <strong>Usable Saved Messages.</strong> Send text, photos,
+                videos, voice notes, round videos, files, albums, locations and
+                contacts — and send photos/files to Archive AI too.
               </li>
               <li>
-                <strong>Search that reaches speech.</strong> SQLite FTS5 indexes
-                message text and Whisper transcripts; Archive AI uses that index
-                for keyword and transcript search.
+                <strong>Multiple accounts.</strong> Each account keeps its own
+                database, files and session; switch from the sidebar.
               </li>
               <li>
-                <strong>Translation in place.</strong> In-app message
-                translation uses MyMemory, the provider shown in Settings.
+                <strong>Voice search.</strong> Message text and Whisper
+                transcripts are indexed with SQLite FTS5 for instant search.
+              </li>
+              <li>
+                <strong>Built-in translation.</strong> Translates messages in
+                place via MyMemory.
               </li>
             </ul>
           </section>
@@ -296,64 +296,62 @@ docker compose up -d</code></pre>
           >
             <h2 id="settings-title">Settings</h2>
             <p class="section-lead">
-              Open <strong>Settings</strong> in the System folder to change the
-              optional services after setup. The panels are:
+              Open <strong>Settings</strong> in the System folder — changes
+              apply without restarting the container:
             </p>
 
             <div
               class="table-scroll"
               tabindex="0"
               role="region"
-              aria-label="Settings Mini App panels"
+              aria-label="Settings panels"
             >
               <table class="settings-table">
                 <caption class="visually-hidden">
-                  Settings Mini App panels and what each covers
+                  Settings panels and what each one controls
                 </caption>
                 <thead>
                   <tr>
                     <th scope="col">Panel</th>
-                    <th scope="col">What you'll find</th>
+                    <th scope="col">What's inside</th>
                   </tr>
                 </thead>
                 <tbody>
                   <tr>
                     <th scope="row">Transcription</th>
                     <td>
-                      Set and test the Whisper API URL, turn auto-transcription
-                      on for new voice and video messages, queue the existing
-                      backlog, and read progress counts.
+                      Whisper URL and test button, auto-transcribe for new voice
+                      and round video messages, queue older recordings and track
+                      progress.
                     </td>
                   </tr>
                   <tr>
                     <th scope="row">Archive AI</th>
                     <td>
-                      Point <code>@archive_ai_bot</code> at an OpenAI-compatible
-                      or Ollama endpoint, choose a model, and optionally add an
-                      API key. Without a model it still searches messages and
-                      transcripts.
+                      Point at any OpenAI-compatible API (Ollama, OpenAI,
+                      DeepSeek, LM Studio), pick a model and add an API key if
+                      needed. Still searches your archive even without a model.
                     </td>
                   </tr>
                   <tr>
                     <th scope="row">Map Tiles</th>
                     <td>
-                      Choose a built-in map tile provider or a custom XYZ
-                      template, and set its attribution.
+                      Pick a built-in map style or a custom XYZ template and set
+                      its attribution.
                     </td>
                   </tr>
                   <tr>
                     <th scope="row">Translation</th>
                     <td>
-                      Shows the active provider, MyMemory
-                      (<code>api.mymemory.translated.net</code>), used for
-                      in-app message translation.
+                      Shows the active provider — MyMemory
+                      (<code>api.mymemory.translated.net</code>).
                     </td>
                   </tr>
                   <tr>
                     <th scope="row">Access Security</th>
                     <td>
-                      Enable HTTP Basic Auth, set the username and password, or
-                      see when those values are locked by environment variables.
+                      Turn on HTTP Basic Auth with a username and password.
+                      Locked if overridden via environment variables.
                     </td>
                   </tr>
                 </tbody>
@@ -362,9 +360,10 @@ docker compose up -d</code></pre>
 
             <div class="callout">
               <p>
-                <strong>Transcription is optional.</strong> The Compose file
-                includes a <code>whisper</code> profile that needs a whisper.cpp
-                model in <code>data/whisper/</code>. Download the default model:
+                <strong>Whisper is optional.</strong> If you want voice
+                transcription, download a model, uncomment the
+                <code>whisper</code> block in <code>compose.yaml</code>, and
+                restart:
               </p>
             </div>
             <div class="code-block">
@@ -374,30 +373,25 @@ docker compose up -d</code></pre>
               <pre
                 tabindex="0"
                 role="group"
-                aria-label="Download a Whisper model and start the optional profile"
+                aria-label="Download a Whisper model and restart"
               ><code>mkdir -p data/whisper
 curl -L --fail -o data/whisper/ggml-small-q5_1.bin \
   https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small-q5_1.bin
 
-docker compose --profile whisper up -d</code></pre>
+docker compose up -d</code></pre>
             </div>
             <p>
-              Then press <strong>Test</strong> in Settings.
-              <code>WHISPER_URL</code> defaults to
-              <code>http://whisper:8080/inference</code>, and
-              <code>WHISPER_MODEL</code> defaults to
-              <code>ggml-small-q5_1.bin</code>. Without a Whisper server, voice
-              and video notes are not transcribed.
+              Then open <strong>Settings → Transcription</strong>, set
+              <code>http://whisper:8080/inference</code> and hit
+              <strong>Test</strong>.
             </p>
 
-            <h3>Access security</h3>
+            <h3>Login protection</h3>
             <p>
-              HTTP Basic Auth is off by default. Turn it on under
-              <strong>Access Security</strong>; passwords are stored as Argon2id
-              hashes. Setting both <code>BASIC_AUTH_USER</code> and
-              <code>BASIC_AUTH_PASS</code> in the service environment forces
-              those credentials and locks the panel fields. Use HTTPS whenever
-              the archive is reachable beyond localhost.
+              Auth is off by default. If you expose the archive beyond
+              <code>localhost</code>, enable HTTP Basic Auth under
+              <strong>Access Security</strong> and put it behind HTTPS.
+              Passwords are stored as Argon2id hashes.
             </p>
           </section>
 
@@ -406,41 +400,40 @@ docker compose --profile whisper up -d</code></pre>
             id="operations"
             aria-labelledby="operations-title"
           >
-            <h2 id="operations-title">Operations</h2>
+            <h2 id="operations-title">Maintenance</h2>
 
             <h3 id="data">Data and backups</h3>
             <p>
-              An instance writes to three local directories. Keep them together
-              and back all of them up.
+              Everything lives in three folders next to
+              <code>compose.yaml</code>. Keep and back them up together:
             </p>
             <dl class="path-list">
               <div>
                 <dt>./data</dt>
                 <dd>
-                  SQLite database with messages, search index, settings and
-                  encrypted Telegram credentials.
+                  SQLite database with messages, search index, settings and your
+                  encrypted Telegram session.
                 </dd>
               </div>
               <div>
                 <dt>./media</dt>
-                <dd>Content-addressed media files and generated thumbnails.</dd>
+                <dd>Downloaded photos, videos, voice notes, files and thumbs.</dd>
               </div>
               <div>
                 <dt>./secrets</dt>
                 <dd>
-                  Session encryption key, mounted at <code>/run/secrets</code>.
+                  Encryption key, mounted at <code>/run/secrets</code>.
                 </dd>
               </div>
             </dl>
             <p>
-              Stop the archive container before copying the directories for a
-              consistent cold backup. If <code>./secrets</code> is lost, the
-              credentials and session stored in <code>./data</code> cannot be
+              Stop the container first (<code>docker compose stop archive</code>)
+              so the SQLite files copy cleanly. Without <code>./secrets</code>,
+              the session and saved keys in <code>./data</code> cannot be
               decrypted.
             </p>
 
             <h3 id="updating">Updating</h3>
-            <p>Pull the newer image and recreate the stack:</p>
             <div class="code-block">
               <div class="code-top">
                 <span class="code-label">shell · update</span>
@@ -448,102 +441,93 @@ docker compose --profile whisper up -d</code></pre>
               <pre
                 tabindex="0"
                 role="group"
-                aria-label="Pull the latest published image and recreate the archive"
+                aria-label="Pull the latest image and restart"
               ><code>docker compose pull archive
 docker compose up -d</code></pre>
             </div>
             <p>
-              If you use the Whisper profile, add
-              <code>--profile whisper</code> to both commands. The mounted data,
-              media and secrets directories survive container recreation. Back
-              them up before changing versions.
+              Your <code>data</code>, <code>media</code> and
+              <code>secrets</code> folders stay untouched across updates.
             </p>
 
-            <h3 id="proxy">Reverse proxy and HTTPS</h3>
+            <h3 id="proxy">Custom domain and HTTPS (reverse proxy)</h3>
             <p>
-              Behind a reverse proxy on a single domain, set only
-              <code>ARCHIVE_PUBLIC_URL</code> (for example
-              <code>https://tg.example.com</code>; <code>/miniapp/</code> is
-              added automatically when the path is empty). Cookies are marked
-              <code>Secure</code> automatically when the proxy forwards
-              <code>X-Forwarded-Proto: https</code>; set
-              <code>SECURE_COOKIE=true</code> only if TLS is terminated without
-              that header.
+              If you run it on your own domain (for example
+              <code>https://tg.example.com</code>), add just one variable under
+              <code>environment</code>:
+              <code>ARCHIVE_PUBLIC_URL: "https://tg.example.com"</code> —
+              <code>/miniapp/</code> is added automatically.
             </p>
             <p>
-              <code>ARCHIVE_PARENT_ORIGIN</code> is only needed for split-domain
-              deployments where Web K and the Mini App iframe use different
-              origins.
+              Cookies are marked <code>Secure</code> automatically when your
+              proxy sends <code>X-Forwarded-Proto: https</code>.
+              <code>ARCHIVE_PARENT_ORIGIN</code> is only needed if Web K and
+              Mini Apps are served from different domains.
             </p>
 
-            <h3 id="environment">Environment reference</h3>
+            <h3 id="environment">Environment variables (all optional)</h3>
             <p>
-              All variables below are optional. For local startup, no
-              <code>.env</code> file or environment variables are required.
+              For a normal local setup, you don't need any of these — everything
+              can be configured in the UI.
             </p>
             <div
               class="table-scroll"
               tabindex="0"
               role="region"
-              aria-label="Environment variable reference"
+              aria-label="Environment variables"
             >
               <table class="env-table">
                 <caption class="visually-hidden">
-                  Environment variables used by Telegram Archive
+                  Optional environment variables for Telegram Archive
                 </caption>
                 <thead>
                   <tr>
                     <th scope="col">Variable</th>
-                    <th scope="col">Set in</th>
-                    <th scope="col">Purpose</th>
+                    <th scope="col">Where</th>
+                    <th scope="col">What it does</th>
                   </tr>
                 </thead>
                 <tbody>
                   <tr>
-                    <th scope="row">
-                      <code>TG_API_ID</code>, <code>TG_API_HASH</code>
-                    </th>
-                    <td data-label="Set in">service environment or UI</td>
-                    <td data-label="Purpose">
-                      Optional pre-fill for the Telegram application pair. By
-                      default, enter them under <strong>Set up Telegram</strong>
-                      in Chat Archive.
-                    </td>
-                  </tr>
-                  <tr>
                     <th scope="row"><code>ARCHIVE_PUBLIC_URL</code></th>
-                    <td data-label="Set in">service environment</td>
-                    <td data-label="Purpose">
-                      Public URL behind a reverse proxy or non-default port
-                      (e.g. <code>https://tg.example.com</code>). If no path is
-                      given, <code>/miniapp/</code> is appended automatically.
-                      Default <code>http://localhost:8080/miniapp/</code>.
+                    <td data-label="Where">environment</td>
+                    <td data-label="What it does">
+                      Public URL behind a proxy or custom port (e.g.
+                      <code>https://tg.example.com</code>).
+                      <code>/miniapp/</code> is appended automatically. Default
+                      <code>http://localhost:8080/miniapp/</code>.
                     </td>
                   </tr>
                   <tr>
                     <th scope="row"><code>ARCHIVE_PARENT_ORIGIN</code></th>
-                    <td data-label="Set in">service environment</td>
-                    <td data-label="Purpose">
-                      Only for split-domain setups where Web K and Mini Apps
-                      live on different origins. Enables
-                      <code>SameSite=None</code> cookies and adds the origin to
-                      CSP/WebSocket allowlists.
+                    <td data-label="Where">environment</td>
+                    <td data-label="What it does">
+                      Only if Web K and Mini Apps live on different domains.
+                    </td>
+                  </tr>
+                  <tr>
+                    <th scope="row">
+                      <code>TG_API_ID</code>, <code>TG_API_HASH</code>
+                    </th>
+                    <td data-label="Where">environment or UI</td>
+                    <td data-label="What it does">
+                      Pre-fills your Telegram API credentials if you don't want
+                      to type them in Chat Archive.
                     </td>
                   </tr>
                   <tr>
                     <th scope="row"><code>SECURE_COOKIE</code></th>
-                    <td data-label="Set in">service environment</td>
-                    <td data-label="Purpose">
-                      Force <code>Secure</code> on auth cookies when HTTPS is
-                      terminated without <code>X-Forwarded-Proto: https</code>.
-                      Default <code>false</code> (auto-enabled on HTTPS).
+                    <td data-label="Where">environment</td>
+                    <td data-label="What it does">
+                      Forces <code>Secure</code> cookies when HTTPS doesn't pass
+                      <code>X-Forwarded-Proto: https</code>.
                     </td>
                   </tr>
                   <tr>
                     <th scope="row"><code>WHISPER_URL</code></th>
-                    <td data-label="Set in">service environment or Settings</td>
-                    <td data-label="Purpose">
-                      Whisper inference endpoint (for example
+                    <td data-label="Where">environment or Settings</td>
+                    <td data-label="What it does">
+                      Whisper server URL (e.g.
                       <code>http://whisper:8080/inference</code>).
                     </td>
                   </tr>
@@ -552,10 +536,9 @@ docker compose up -d</code></pre>
                       <code>BASIC_AUTH_USER</code>,
                       <code>BASIC_AUTH_PASS</code>
                     </th>
-                    <td data-label="Set in">service environment</td>
-                    <td data-label="Purpose">
-                      Force HTTP Basic Auth when both are set; overrides the
-                      Settings panel.
+                    <td data-label="Where">environment</td>
+                    <td data-label="What it does">
+                      Locks HTTP Basic Auth credentials (overrides Settings).
                     </td>
                   </tr>
                   <tr>
@@ -563,20 +546,14 @@ docker compose up -d</code></pre>
                       <code>LLM_URL</code>, <code>LLM_MODEL</code>,
                       <code>LLM_API_KEY</code>
                     </th>
-                    <td data-label="Set in">service environment</td>
-                    <td data-label="Purpose">
-                      Fallbacks for the Archive AI endpoint, model and optional
-                      key. Values saved in Settings take precedence.
+                    <td data-label="Where">environment</td>
+                    <td data-label="What it does">
+                      Defaults for Archive AI. Values saved in Settings win.
                     </td>
                   </tr>
                 </tbody>
               </table>
             </div>
-            <p>
-              For changes not covered here, edit the Compose file from Quick
-              start and recreate the stack with
-              <code>docker compose up -d</code>.
-            </p>
           </section>
 
           <section class="doc-section" id="faq" aria-labelledby="faq-title">
@@ -589,76 +566,72 @@ docker compose up -d</code></pre>
                 </summary>
                 <div class="faq-answer">
                   <p>
-                    No. Telegram Archive is unofficial and not affiliated with
-                    Telegram. It uses Telegram's API and the open-source
-                    Telegram Web K client; Web K and other upstream components
-                    keep their own licenses.
+                    No. It's an unofficial project built on the Telegram API and
+                    open-source Telegram Web K.
                   </p>
                 </div>
               </details>
               <details>
                 <summary>
-                  <span>Do I still need Telegram after the first backup?</span>
+                  <span>Do I need internet after the first backup?</span>
                 </summary>
                 <div class="faq-answer">
                   <p>
-                    Signing in and making or refreshing a backup read from
-                    Telegram. Opening archived chats, searching, viewing
-                    downloaded media and reading transcripts are served by your
-                    local archive. Optional map, translation and AI providers
-                    may also use the network.
+                    No — reading chats, searching, viewing downloaded media and
+                    reading transcripts all work offline. Network is only used
+                    to sign in, fetch new messages, or call optional maps,
+                    translation and AI services.
                   </p>
                 </div>
               </details>
               <details>
                 <summary>
-                  <span>Does a new message appear automatically?</span>
+                  <span>Do new messages sync automatically?</span>
                 </summary>
                 <div class="faq-answer">
                   <p>
-                    No. Backups run manually, one at a time. Run
-                    <strong>Scan</strong> or <strong>Update Backup</strong> in
-                    Chat Archive to bring a chat up to date.
+                    No, backups are manual and run one at a time. Open
+                    <strong>Chat Archive</strong> and hit <strong>Scan</strong>
+                    or <strong>Update Backup</strong> when you want fresh
+                    messages.
                   </p>
                 </div>
               </details>
               <details>
                 <summary>
-                  <span>Why does the archive pause while backing up?</span>
+                  <span>Why does backup pause sometimes?</span>
                 </summary>
                 <div class="faq-answer">
                   <p>
-                    The app spaces its Telegram requests and automatically
-                    pauses during Telegram cooldowns. You can raise the request
-                    interval in Chat Archive. Reading and searching the local
-                    archive are unaffected.
+                    To stay safe with Telegram rate limits, requests are spaced
+                    out and pause automatically during cooldowns. Reading what's
+                    already saved keeps working normally.
                   </p>
                 </div>
               </details>
               <details>
                 <summary>
-                  <span>What if <code>./secrets</code> is missing?</span>
+                  <span>What if I lose <code>./secrets</code>?</span>
                 </summary>
                 <div class="faq-answer">
                   <p>
-                    Restore it with <code>./data</code>. The credentials and
-                    Telegram session stored in <code>./data</code> are encrypted
-                    with the key in <code>./secrets</code>; without it, they
-                    cannot be decrypted. Restore all three directories from the
-                    same backup.
+                    Without the key in <code>./secrets</code>, the Telegram
+                    session and saved API keys in <code>./data</code> can't be
+                    decrypted. Always restore all three folders from the same
+                    backup.
                   </p>
                 </div>
               </details>
               <details>
                 <summary>
-                  <span>Can I use Archive AI without an LLM?</span>
+                  <span>Does Archive AI work without an LLM?</span>
                 </summary>
                 <div class="faq-answer">
                   <p>
-                    Yes. <code>@archive_ai_bot</code> still searches messages
-                    and Whisper transcripts with SQLite FTS5. Add an
-                    OpenAI-compatible or Ollama endpoint, model and optional key
-                    in Settings for natural-language answers.
+                    Yes — without a model it still runs fast keyword search over
+                    messages and Whisper transcripts. Connect OpenAI, DeepSeek,
+                    Ollama or any OpenAI-compatible API in Settings to unlock
+                    full agent mode with streaming and tools.
                   </p>
                 </div>
               </details>
